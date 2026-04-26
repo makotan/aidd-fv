@@ -105,7 +105,7 @@ class DiffView(Static):
     # `$text-muted` / `$accent` は Textual テーマ変数で、テーマ切替に追従する。
     DEFAULT_CSS = """
     DiffView {
-        height: 1fr;
+        height: auto;
         width: 1fr;
     }
     DiffView > .diff-view--added-bg { background: #16331a; }

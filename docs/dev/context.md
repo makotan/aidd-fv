@@ -98,6 +98,7 @@ project-root/
 | TUI Subcommand | `src/aidd_fv/commands/tui.py` | `aidd-fv tui` サブコマンド定義 🔵 |
 | TUI App | `src/aidd_fv/commands/tui_app.py` | TuiApp 本体（Textual / 3 ペインレイアウト） 🔵 |
 | Splitter Widget | `src/aidd_fv/commands/widgets/splitter.py` | ペイン境界のドラッグリサイズ widget（tree↔view, view↔right） 🔵 |
+| AppHeader Widget | `src/aidd_fv/commands/widgets/app_header.py` | TUI ヘッダ。右ペイン開閉トグルボタン `#toggle-right` を持つ 🔵 |
 | Config Service | `src/aidd_fv/services/config.py` | `AppConfig` (frozen dataclass) + `load_config`/`save_config` (YAML, atomic via os.replace) + `compute_initial_widths`/`clamp_widths` 幅計算ヘルパ 🔵 |
 | Tests | `tests/test_cli.py` | CLI スモークテスト 🟡 |
 | Project Config | `pyproject.toml` | 依存・スクリプト・ツール設定 🟡 |
@@ -112,6 +113,60 @@ project-root/
 | `uv run ruff check .` | Run linter |
 | `uv run ruff format .` | Format code |
 | `uv run ruff format --check .` | Check formatting (CI) |
+
+## TUI レイアウトと右ペイン制御フロー 🔵
+
+### レイアウト構造
+
+```
+┌───────────────── AppHeader (ボタン #toggle-right) ─────────────────┐
+│ #tree (ExplorerTree)  │ #splitter-left │ #view (FileViewPane)      │
+│                       │                │ #splitter-right           │
+│                       │                │ #right (AIChatPanel など) │
+└─────────────────────────────  Footer  ─────────────────────────────┘
+```
+
+- `AppHeader` は通常の Textual `Header` を拡張し、右ペイン開閉用の
+  `Button#toggle-right` を埋め込む。表示中は `▶`、非表示中は `◀`。
+- `#splitter-left` / `#splitter-right` はそれぞれ `tree↔view` と
+  `view↔right` の境界をドラッグでリサイズする `Splitter` ウィジェット。
+
+### 右ペイン制御フロー
+
+1. **トリガー**:
+   - キーバインド `Ctrl+B` → `TuiApp.action_toggle_right_pane()`
+   - Header の `Button#toggle-right` 押下 → `on_button_pressed` 経由で同 action
+2. **トグル本体** (`action_toggle_right_pane`):
+   - 表示中 → 現在幅を `_last_right_width` に退避し、`#right` と
+     `#splitter-right` を `display=False` に。
+   - 非表示中 → `_last_right_width` / `_initial_right_width` を `clamp_widths`
+     して幅復元、`#right` を再表示。
+   - フォーカスが `#right` 配下にあれば `_safely_blur_right_pane` で
+     `App.set_focus(None)` に退避（クラッシュ予防）。
+3. **永続化** (`_schedule_save_pane_state`):
+   - `_pending_config` に `right_visible` を反映し、500ms debounce で
+     `save_config` を呼ぶ。`_loaded_cfg` を base にして `tree_width` /
+     `right_width` を維持する。
+4. **リサイズガード** (`on_splitter_resized`):
+   - `_right_visible == False` かつ `event.target_id == "right"` の場合は
+     早期 return。非表示中の `#right.size.width=0` で `right_width` が
+     破壊されることを防ぐ。
+   - 非表示中の左 splitter リサイズは `_resolved_right_width()` で
+     `_last_right_width` → `_loaded_cfg.right_width` →
+     `_initial_right_width` → `MIN_RIGHT_WIDTH` の優先で保存値を解決する。
+5. **起動時復元** (`on_mount`):
+   - `cfg.right_visible == False` で起動した場合、`#right` と
+     `#splitter-right` を最初から `display=False` にしてマウントする。
+   - Header ボタンラベルも `_update_header_button_label()` で同期する。
+
+### 関連テスト
+
+- `tests/test_tui_app_toggle.py` — トグル単体（Ctrl+B / クリック / ラベル）
+- `tests/test_tui_app_pane_persistence.py` — 永続化と splitter ガード
+- `tests/test_tui_app_pane_size.py` — 起動時幅算出 / debounce save
+- `tests/test_tui_app_toggle_e2e.py` — E2E 連結シナリオ（クリック→view 拡張、
+  splitter ドラッグ→閉→開、再起動復元、フォーカス退避、旧 config 互換）
+- `tests/test_app_header.py` — AppHeader 単体（ボタン搭載 / ラベル / 押下伝搬）
 
 ## Additional Notes
 

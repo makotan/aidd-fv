@@ -30,11 +30,13 @@ class AppConfig:
     """🔵 YAML 永続化対象のイミュータブル設定値オブジェクト。
 
     tree_width / right_width が None の場合は「未保存=初期比率を使う」を意味する。
+    🔵 right_visible はタスク001で追加。デフォルト True で後方互換維持。
     """
 
     version: int
     tree_width: int | None
     right_width: int | None
+    right_visible: bool = True
 
 
 def compute_initial_widths(
@@ -124,10 +126,14 @@ _WARN_PARSE_FAILURE: str = "config.yaml 読み込み失敗、既定値で起動"
 _WARN_VERSION_MISMATCH: str = "config.yaml version 不一致、既定値で起動"
 _WARN_SCHEMA_INVALID: str = "config.yaml スキーマ不正、既定値で起動"
 _WARN_VALUE_CLAMPED: str = "config.yaml の値が下限を下回ったためクランプしました"
+_WARN_RIGHT_VISIBLE_INVALID: str = "panes.right_visible は bool である必要があります"
 
 # 🔵 ファイル無し / スキーマ不正時に返す既定 AppConfig (tree_width/right_width 未保存)
 _DEFAULT_CONFIG: AppConfig = AppConfig(
-    version=CURRENT_VERSION, tree_width=None, right_width=None
+    version=CURRENT_VERSION,
+    tree_width=None,
+    right_width=None,
+    right_visible=True,
 )
 
 
@@ -147,6 +153,23 @@ def get_config_path() -> Path:
 def _is_strict_int(value: object) -> bool:
     """🔵 bool を弾く int 厳格判定 (Python の bool は int サブクラスのため)。"""
     return not isinstance(value, bool) and isinstance(value, int)
+
+
+# 🔵 Intent: タスク001 bool 厳格判定。int(1)/int(0)/str を拒否し True にフォールバック。
+def _read_right_visible(panes: dict, warnings: list[str]) -> bool:
+    """🔵 panes から right_visible を厳格 bool として読む。
+
+    - キー欠落 → True (後方互換)
+    - bool 値 → そのまま採用
+    - それ以外 → 警告追加して True
+    """
+    if "right_visible" not in panes:
+        return True
+    v = panes["right_visible"]
+    if isinstance(v, bool):
+        return v
+    warnings.append(_WARN_RIGHT_VISIBLE_INVALID)
+    return True
 
 
 def load_config() -> tuple[AppConfig, list[str]]:
@@ -204,10 +227,14 @@ def load_config() -> tuple[AppConfig, list[str]]:
     if clamped_tree != tree_w or clamped_right != right_w:
         warnings.append(_WARN_VALUE_CLAMPED)
 
+    # 🔵 タスク001: right_visible を厳格 bool で読む (キー欠落は True)
+    right_visible = _read_right_visible(panes, warnings)
+
     cfg = AppConfig(
         version=CURRENT_VERSION,
         tree_width=clamped_tree,
         right_width=clamped_right,
+        right_visible=right_visible,
     )
     return cfg, warnings
 
@@ -229,6 +256,7 @@ def save_config(cfg: AppConfig) -> None:
         "panes": {
             "tree_width": cfg.tree_width,
             "right_width": cfg.right_width,
+            "right_visible": cfg.right_visible,
         },
     }
     serialized = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)

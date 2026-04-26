@@ -60,7 +60,13 @@ uv run ruff format --check .   # Check formatting (CI)
 | Ctrl+G | git パネル更新 |
 | e | 外部エディタ($EDITOR)起動 |
 | Ctrl+A | AI コマンドパレット |
+| Ctrl+B | 右ペイン開閉（AI チャット / Git 情報パネルの表示トグル） |
 | Ctrl+Q | 終了 |
+
+Header 右上の `▶` / `◀` ボタンをクリックしても同等のトグル操作ができる
+（表示中は `▶`、非表示中は `◀` を表示）。右ペインの開閉状態と幅は
+`config.yaml` (`panes.right_visible` / `panes.right_width`) として永続化され、
+次回起動時に復元される。
 
 ### 既知の制約（v1）
 
@@ -88,7 +94,13 @@ version: 1                # 整数 (現行は 1 のみ。不一致は既定値�
 panes:
   tree_width: 30          # 整数 (列数, 下限 15)。null で「比率配分」を意味する
   right_width: 15         # 整数 (列数, 下限 10)。null で「比率配分」を意味する
+  right_visible: true     # 真偽値 (省略時 true)。Ctrl+B / Header ボタンで切替
 ```
+
+- `panes.right_visible` は省略可能。キー無しの旧 config も警告なくデフォルト
+  `true`（右ペイン表示）で起動する。
+- 右ペイン非表示中の splitter リサイズイベントは `right_width` を破壊しない
+  ようガードされる（直前の表示時幅を保持して保存する）。
 
 - `panes.tree_width` / `panes.right_width` は省略可能（または `null`）。指定が無い場合は端末幅から `tree:view:right = 2:4:1` で計算される。
 - 値が下限未満の場合は自動的にクランプされ、起動時に AIChatPanel に警告が 1 行表示される。

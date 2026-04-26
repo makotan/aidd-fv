@@ -11,9 +11,10 @@ from pathlib import Path
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, Header
+from textual.widgets import Footer
 
 from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
+from aidd_fv.commands.widgets.app_header import AppHeader
 from aidd_fv.commands.widgets.explorer_tree import _ExplorerTree
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
@@ -35,7 +36,7 @@ def build_main_layout(
     max_right_w_fn: Callable[[], int],
 ) -> ComposeResult:
     """🔵 TuiApp.compose() の本体。3 ペインレイアウトを yield する自由関数。"""
-    yield Header()
+    yield AppHeader()
     with Horizontal():
         yield _ExplorerTree(str(root_path), show_hidden=show_hidden, id="tree")
         yield Splitter(

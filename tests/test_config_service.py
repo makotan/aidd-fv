@@ -346,6 +346,108 @@ def test_save_config_then_load_roundtrip(
 
 
 # ---------------------------------------------------------------------------
+# right_visible (タスク001)
+# ---------------------------------------------------------------------------
+
+
+def test_app_config_default_right_visible_is_true() -> None:
+    """🔵 AppConfig の right_visible はデフォルト True (後方互換)。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None)
+    assert cfg.right_visible is True
+
+
+def test_load_config_missing_right_visible_defaults_true(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 right_visible キー欠落時は True、警告無し。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.right_visible is True
+    assert warnings == []
+
+
+def test_load_config_right_visible_false(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 panes.right_visible: false で False、警告無し。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n"
+        "  tree_width: 30\n  right_width: 40\n  right_visible: false\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.right_visible is False
+    assert warnings == []
+
+
+def test_load_config_right_visible_string_invalid_falls_back_true(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 right_visible: "no" は型不正で True フォールバック + 警告 1 件。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n"
+        '  tree_width: 30\n  right_width: 40\n  right_visible: "no"\n',
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.right_visible is True
+    assert len(warnings) == 1
+    assert "right_visible" in warnings[0]
+
+
+def test_load_config_right_visible_int_invalid_falls_back_true(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 right_visible: 1 (int) は bool 不一致で True フォールバック + 警告。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n  right_visible: 1\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.right_visible is True
+    assert len(warnings) == 1
+    assert "right_visible" in warnings[0]
+
+
+def test_save_load_roundtrip_with_right_visible_false(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 right_visible=False の round-trip で完全一致。"""
+    _set_xdg(monkeypatch, tmp_path)
+    original = AppConfig(version=1, tree_width=20, right_width=30, right_visible=False)
+    save_config(original)
+
+    loaded, warnings = load_config()
+    assert loaded == original
+    assert warnings == []
+
+
+def test_default_config_right_visible_is_true(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 ファイル無し時の既定 AppConfig は right_visible=True。"""
+    _set_xdg(monkeypatch, tmp_path)
+    cfg, warnings = load_config()
+    assert cfg.right_visible is True
+    assert warnings == []
+
+
+# ---------------------------------------------------------------------------
 # perf (NFR-001): load_config が中央値 50ms 以内に完了する
 # ---------------------------------------------------------------------------
 

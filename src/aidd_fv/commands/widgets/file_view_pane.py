@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from textual.app import ComposeResult
+from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.reactive import reactive
 from textual.widget import Widget
@@ -85,11 +86,14 @@ class FileViewPane(Widget):
             with TabPane("Diff", id="diff-tab"):
                 # 🟡 Intent: TASK-010 — 旧 Static(id="diff-static") を DiffView
                 # に置き換え、scope/mode 切替・キャッシュを DiffView 側で管理する。
-                yield DiffView(
-                    git=self._git,
-                    cwd=self._cwd,
-                    id="diff-view",
-                )
+                # 🟡 Intent: DiffView は Static 派生で自身ではスクロールしないため、
+                # VerticalScroll でラップしてはみ出した行をスクロール可能にする。
+                with VerticalScroll(id="diff-scroll"):
+                    yield DiffView(
+                        git=self._git,
+                        cwd=self._cwd,
+                        id="diff-view",
+                    )
 
     # 🔵 Intent: 指定パスを読み込み View タブに表示する。
     # FileTooLargeError / BinaryFileError は警告メッセージで置換する。
