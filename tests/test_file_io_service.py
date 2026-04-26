@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent_tsumiki.services.file_io import (
+from aidd_fv.services.file_io import (
     MAX_FILE_SIZE_BYTES,
     BinaryFileError,
     EditorLaunchError,
@@ -93,7 +93,7 @@ def test_launch_editor_uses_argv_list(
     monkeypatch.setenv("EDITOR", "myeditor")
     p = tmp_path / "x.txt"
     p.write_text("hi")
-    with patch("agent_tsumiki.services.file_io.subprocess.run") as run:
+    with patch("aidd_fv.services.file_io.subprocess.run") as run:
         run.return_value.returncode = 0
         launch_editor(p)
         run.assert_called_once()
@@ -109,7 +109,7 @@ def test_launch_editor_no_shell_injection(
     monkeypatch.setenv("EDITOR", malicious)
     p = tmp_path / "x.txt"
     p.write_text("hi")
-    with patch("agent_tsumiki.services.file_io.subprocess.run") as run:
+    with patch("aidd_fv.services.file_io.subprocess.run") as run:
         run.return_value.returncode = 0
         launch_editor(p)
         argv = run.call_args[0][0]
@@ -123,7 +123,7 @@ def test_launch_editor_default_vi(
     monkeypatch.delenv("EDITOR", raising=False)
     p = tmp_path / "x.txt"
     p.write_text("hi")
-    with patch("agent_tsumiki.services.file_io.subprocess.run") as run:
+    with patch("aidd_fv.services.file_io.subprocess.run") as run:
         run.return_value.returncode = 0
         launch_editor(p)
         argv = run.call_args[0][0]
@@ -136,7 +136,7 @@ def test_launch_editor_nonzero_raises(
     monkeypatch.setenv("EDITOR", "myeditor")
     p = tmp_path / "x.txt"
     p.write_text("hi")
-    with patch("agent_tsumiki.services.file_io.subprocess.run") as run:
+    with patch("aidd_fv.services.file_io.subprocess.run") as run:
         run.return_value.returncode = 1
         with pytest.raises(EditorLaunchError):
             launch_editor(p)
@@ -159,6 +159,48 @@ def test_detect_language_hint_basic_set() -> None:
         "x.toml": "toml",
         "x.go": "go",
         "x.rs": "rust",
+    }
+    for name, lang in cases.items():
+        assert detect_language_hint(Path(name)) == lang
+
+
+def test_detect_language_hint_sh_returns_bash() -> None:
+    # 🔵 PRD FR-3: ".sh" は textual 表記の "bash" を返す ("shell" ではない)
+    assert detect_language_hint(Path("a.sh")) == "bash"
+
+
+def test_detect_language_hint_bash_returns_bash() -> None:
+    # 🔵 PRD FR-3: ".bash" 新規追加
+    assert detect_language_hint(Path("a.bash")) == "bash"
+
+
+def test_detect_language_hint_cjs_returns_javascript() -> None:
+    # 🔵 PRD FR-3: ".cjs" 新規追加
+    assert detect_language_hint(Path("a.cjs")) == "javascript"
+
+
+def test_detect_language_hint_mjs_returns_javascript() -> None:
+    # 🔵 PRD FR-3: ".mjs" 新規追加
+    assert detect_language_hint(Path("a.mjs")) == "javascript"
+
+
+def test_detect_language_hint_uppercase_sh() -> None:
+    # 🔵 既存挙動: path.suffix.lower() 経由で大文字拡張子も解決
+    assert detect_language_hint(Path("A.SH")) == "bash"
+
+
+def test_detect_language_hint_existing_mappings_regression() -> None:
+    # 🔵 回帰: 既存マッピングが破壊されていない
+    cases = {
+        "x.py": "python",
+        "x.tsx": "typescript",
+        "x.jsx": "javascript",
+        "x.rb": "ruby",
+        "x.yaml": "yaml",
+        "x.yml": "yaml",
+        "x.sql": "sql",
+        "x.html": "html",
+        "x.css": "css",
     }
     for name, lang in cases.items():
         assert detect_language_hint(Path(name)) == lang

@@ -1,8 +1,8 @@
-"""Smoke tests for agent-tsumiki CLI."""
+"""Smoke tests for aidd-fv CLI."""
 
 from typer.testing import CliRunner
 
-from agent_tsumiki.cli import app
+from aidd_fv.cli import app
 
 runner = CliRunner()
 

@@ -10,15 +10,15 @@ import os
 import subprocess
 from pathlib import Path
 
-from rich.syntax import Syntax
 from rich.text import Text
 from textual.widgets import TabbedContent, TextArea
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
-from agent_tsumiki.commands.widgets.git_info_panel import GitInfoPanel
-from agent_tsumiki.services.file_io import FileContent
-from agent_tsumiki.services.git_info import GitStatus, NotAGitRepoError
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.diff_view import DiffView
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
+from aidd_fv.services.file_io import FileContent
+from aidd_fv.services.git_info import DiffScope, GitStatus, NotAGitRepoError
 
 
 def _renderable_text(panel: GitInfoPanel) -> str:
@@ -31,11 +31,11 @@ def _renderable_text(panel: GitInfoPanel) -> str:
 
 
 def _diff_renderable(pane: FileViewPane):
-    """🔵 Intent: Diff タブ Static の元コンテンツを返す。"""
-    from textual.widgets import Static as _Static
-
-    diff_static = pane.query_one("#diff-static", _Static)
-    return getattr(diff_static, "_Static__content", None)
+    """🟡 Intent: TASK-010 — Diff タブは DiffView Widget に置換されたため、
+    DiffView._last_renderable を読み出す。フォールバック表示は str
+    ("Not a git repository" / "No changes" / "Binary file") が入る。"""
+    diff_view = pane.query_one("#diff-view", DiffView)
+    return diff_view._last_renderable
 
 
 class FakeGitInfo:
@@ -71,7 +71,16 @@ class FakeGitInfo:
             raise NotAGitRepoError(str(cwd))
         return self._status_short
 
-    def get_diff(self, cwd: Path, path: Path) -> str:
+    def get_diff(
+        self,
+        cwd: Path,
+        path: Path,
+        *,
+        scope: DiffScope = "unstaged",
+    ) -> str:
+        # 🟡 Intent: TASK-010 — DiffView は scope keyword 付きで呼ぶ。既存 test
+        # との互換のため (cwd, path) tuple のみ記録する。
+        del scope
         self.get_diff_calls.append((cwd, path))
         if not self._is_repo:
             raise NotAGitRepoError(str(cwd))
@@ -222,6 +231,9 @@ async def test_diff_tab_initial_shows_placeholder(tmp_path: Path) -> None:
 
 
 async def test_diff_tab_renders_syntax_for_changed_file(tmp_path: Path) -> None:
+    """🟡 TASK-010 — DiffView 経由の描画になり、Syntax ではなく
+    Group(header, body) が _last_renderable に入る。get_diff が呼ばれて
+    fallback メッセージにならず、内部 hunks キャッシュが空でないことを確認。"""
     target = tmp_path / "a.txt"
     target.write_text("hello")
     diff_text = (
@@ -243,10 +255,14 @@ async def test_diff_tab_renders_syntax_for_changed_file(tmp_path: Path) -> None:
         tabs = pane.query_one("#tabs", TabbedContent)
         tabs.active = "diff-tab"
         await pilot.pause()
+        diff_view = pane.query_one("#diff-view", DiffView)
+        # 🔵 git.get_diff が呼ばれ hunks キャッシュが populate されている。
+        assert git.get_diff_calls != []
+        assert diff_view._hunks_cache is not None
+        assert len(diff_view._hunks_cache) >= 1
+        # フォールバック文字列ではない (Group が入っている)。
         rend = _diff_renderable(pane)
-        assert isinstance(rend, Syntax)
-        assert "+hello world" in rend.code
-        assert "-hello" in rend.code
+        assert rend not in {"No changes", "Not a git repository", "Binary file"}
 
 
 async def test_diff_tab_no_changes_message(tmp_path: Path) -> None:
@@ -262,9 +278,9 @@ async def test_diff_tab_no_changes_message(tmp_path: Path) -> None:
         tabs = pane.query_one("#tabs", TabbedContent)
         tabs.active = "diff-tab"
         await pilot.pause()
+        # 🟡 TASK-010 — DiffView は str "No changes" を update する。
         rend = _diff_renderable(pane)
-        assert isinstance(rend, Text)
-        assert "no changes" in rend.plain.lower()
+        assert rend == "No changes"
 
 
 async def test_diff_tab_not_a_git_repo_message(tmp_path: Path) -> None:
@@ -280,9 +296,9 @@ async def test_diff_tab_not_a_git_repo_message(tmp_path: Path) -> None:
         tabs = pane.query_one("#tabs", TabbedContent)
         tabs.active = "diff-tab"
         await pilot.pause()
+        # 🟡 TASK-010 — DiffView は str "Not a git repository" を update する。
         rend = _diff_renderable(pane)
-        assert isinstance(rend, Text)
-        assert "not a git repository" in rend.plain.lower()
+        assert rend == "Not a git repository"
 
 
 # ---------------------------------------------------------------------------

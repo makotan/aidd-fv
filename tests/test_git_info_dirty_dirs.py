@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agent_tsumiki.services.git_info import StatusCode, compute_dirty_dirs
+from aidd_fv.services.git_info import StatusCode, compute_dirty_dirs
 
 
 def _make_root(tmp_path: Path) -> Path:

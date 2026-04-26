@@ -14,10 +14,10 @@ import pytest
 import yaml
 from textual.widgets import RichLog
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.ai_chat_panel import AIChatPanel
-from agent_tsumiki.commands.widgets.splitter import Splitter
-from agent_tsumiki.services.config import (
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
+from aidd_fv.commands.widgets.splitter import Splitter
+from aidd_fv.services.config import (
     CURRENT_VERSION,
     MIN_RIGHT_WIDTH,
     MIN_TREE_WIDTH,
@@ -28,8 +28,8 @@ from agent_tsumiki.services.config import (
 
 
 def _write_config(xdg_root: Path, payload: dict) -> Path:
-    """🔵 XDG_CONFIG_HOME 配下に agent-tsumiki/config.yaml を書く."""
-    cfg_dir = xdg_root / "agent-tsumiki"
+    """🔵 XDG_CONFIG_HOME 配下に aidd-fv/config.yaml を書く."""
+    cfg_dir = xdg_root / "aidd-fv"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = cfg_dir / "config.yaml"
     cfg_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
@@ -38,7 +38,7 @@ def _write_config(xdg_root: Path, payload: dict) -> Path:
 
 def _write_raw_config(xdg_root: Path, raw: str) -> Path:
     """🔵 不正 YAML を直書きするヘルパ."""
-    cfg_dir = xdg_root / "agent-tsumiki"
+    cfg_dir = xdg_root / "aidd-fv"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = cfg_dir / "config.yaml"
     cfg_path.write_text(raw, encoding="utf-8")
@@ -173,7 +173,7 @@ async def test_resized_sets_pending_and_starts_timer(
 ) -> None:
     """🔵 Resized を 1 回 post すると _pending_config / _save_timer が非 None."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("agent_tsumiki.commands.tui_app.save_config") as _mock:
+    with patch("aidd_fv.commands.tui_app.save_config") as _mock:
         async with app.run_test() as pilot:
             await pilot.pause()
             pilot.app.post_message(Splitter.Resized("tree", 50))
@@ -187,7 +187,7 @@ async def test_resized_debounces_to_single_save(
 ) -> None:
     """🔵 500ms 内に複数 Resized を post → save_config は 1 回だけ."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("agent_tsumiki.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
         async with app.run_test() as pilot:
             await pilot.pause()
             for w in (30, 40, 50):
@@ -202,7 +202,7 @@ async def test_resized_save_called_with_current_widths(
 ) -> None:
     """🔵 500ms 経過後 save_config が現在実幅で呼ばれる."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("agent_tsumiki.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             tree_w = pilot.app.query_one("#tree").size.width
@@ -220,7 +220,7 @@ async def test_resized_save_called_with_current_widths(
 async def test_on_unmount_flushes_pending(isolated_xdg: Path, tmp_path: Path) -> None:
     """🔵 Resized post → 100ms 後 終了 → save_config が 1 回呼ばれる."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("agent_tsumiki.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
         async with app.run_test() as pilot:
             await pilot.pause()
             pilot.app.post_message(Splitter.Resized("tree", 50))
@@ -234,7 +234,7 @@ async def test_on_unmount_no_pending_does_not_save(
 ) -> None:
     """🔵 pending 無しで終了 → save_config は呼ばれない."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("agent_tsumiki.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
         async with app.run_test() as pilot:
             await pilot.pause()
         assert mock_save.call_count == 0
@@ -246,7 +246,7 @@ async def test_save_oserror_routes_to_notify_error(
     """🔵 save_config が OSError → _notify_error 経由で AIChatPanel に表示."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
     with patch(
-        "agent_tsumiki.commands.tui_app.save_config",
+        "aidd_fv.commands.tui_app.save_config",
         side_effect=OSError("disk full"),
     ):
         async with app.run_test() as pilot:
@@ -275,7 +275,7 @@ async def test_roundtrip_save_writes_config_yaml(
         actual_right_w = pilot.app.query_one("#right").size.width
         pilot.app.post_message(Splitter.Resized("tree", 50))
         await pilot.pause(0.1)
-    cfg_path = isolated_xdg / "agent-tsumiki" / "config.yaml"
+    cfg_path = isolated_xdg / "aidd-fv" / "config.yaml"
     assert cfg_path.exists()
     payload = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     assert payload["version"] == CURRENT_VERSION

@@ -15,9 +15,9 @@ from typing import Any
 from rich.text import Text
 from textual.widgets import Input, RichLog
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.ai_chat_panel import AIChatPanel
-from agent_tsumiki.services.ai_agent import (
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
+from aidd_fv.services.ai_agent import (
     AICallError,
     ChatTurn,
     FileContext,

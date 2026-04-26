@@ -14,17 +14,17 @@ from typing import Any
 
 from textual.widgets import Button
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.ai_chat_panel import AIChatPanel
-from agent_tsumiki.commands.widgets.ai_command_palette import (
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
+from aidd_fv.commands.widgets.ai_command_palette import (
     PRESETS,
     AICommandPalette,
 )
-from agent_tsumiki.services.ai_agent import (
+from aidd_fv.services.ai_agent import (
     ChatTurn,
     FileContext,
 )
-from agent_tsumiki.services.file_io import (
+from aidd_fv.services.file_io import (
     BinaryFileError,
     FileContent,
     FileTooLargeError,
@@ -131,7 +131,7 @@ class FakeGitInfo:
         return self._diff_text
 
     def get_status(self, cwd: Path) -> Any:
-        from agent_tsumiki.services.git_info import GitStatus
+        from aidd_fv.services.git_info import GitStatus
 
         return GitStatus(branch="main", status_short="")
 

@@ -16,13 +16,13 @@ from pathlib import Path
 import pytest
 from rich.style import Style
 
-from agent_tsumiki.commands.tui_app import (
+from aidd_fv.commands.tui_app import (
     _GIT_DIR_DIRTY_CLASS,
     _GIT_STATUS_CLASS,
     TuiApp,
     _ExplorerTree,
 )
-from agent_tsumiki.services.git_info import StatusCode
+from aidd_fv.services.git_info import StatusCode
 
 
 def _spans_contain_style(text: object, expected: Style) -> bool:

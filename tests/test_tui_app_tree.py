@@ -6,7 +6,7 @@ from pathlib import Path
 
 from textual.widgets import DirectoryTree
 
-from agent_tsumiki.commands.tui_app import TuiApp, _ExplorerTree
+from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
 
 
 async def test_tui_app_has_directory_tree(tmp_path: Path) -> None:

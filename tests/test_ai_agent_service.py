@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from agent_tsumiki.services import ai_agent
-from agent_tsumiki.services.ai_agent import (
+from aidd_fv.services import ai_agent
+from aidd_fv.services.ai_agent import (
     AICallError,
     ChatTurn,
     DEFAULT_MODEL,

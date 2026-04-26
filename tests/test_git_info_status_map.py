@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent_tsumiki.services.git_info import get_status_map
+from aidd_fv.services.git_info import get_status_map
 
 
 def _git_env() -> dict[str, str]:
@@ -168,7 +168,7 @@ def test_ignored_is_skipped(git_repo: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
     # is_git_repo を True 化するのではなく、git_repo fixture をそのまま用いる。
     monkeypatch.setattr(
-        "agent_tsumiki.services.git_info.subprocess.run",
+        "aidd_fv.services.git_info.subprocess.run",
         _fake_run,
     )
     # is_git_repo は True を返したい (subprocess.run が常に成功扱いになるため OK)。
@@ -188,7 +188,7 @@ def test_git_binary_missing_returns_empty(
         raise FileNotFoundError("git not found")
 
     monkeypatch.setattr(
-        "agent_tsumiki.services.git_info.subprocess.run",
+        "aidd_fv.services.git_info.subprocess.run",
         _raise,
     )
     assert get_status_map(git_repo) == {}
@@ -209,7 +209,7 @@ def test_conflict_uu(git_repo: Path) -> None:
         return _FakeResult()
 
     with patch(
-        "agent_tsumiki.services.git_info.subprocess.run",
+        "aidd_fv.services.git_info.subprocess.run",
         side_effect=_fake_run,
     ):
         result = get_status_map(git_repo)
@@ -229,7 +229,7 @@ def test_conflict_priority_over_other(git_repo: Path) -> None:
         return _FakeResult()
 
     with patch(
-        "agent_tsumiki.services.git_info.subprocess.run",
+        "aidd_fv.services.git_info.subprocess.run",
         side_effect=_fake_run,
     ):
         result = get_status_map(git_repo)
@@ -251,7 +251,7 @@ def test_rename_porcelain_format(git_repo: Path) -> None:
         return _FakeResult()
 
     with patch(
-        "agent_tsumiki.services.git_info.subprocess.run",
+        "aidd_fv.services.git_info.subprocess.run",
         side_effect=_fake_run,
     ):
         result = get_status_map(git_repo)
@@ -275,7 +275,7 @@ def test_performance_10k_entries(
         return _FakeResult()
 
     monkeypatch.setattr(
-        "agent_tsumiki.services.git_info.subprocess.run",
+        "aidd_fv.services.git_info.subprocess.run",
         _fake_run,
     )
 

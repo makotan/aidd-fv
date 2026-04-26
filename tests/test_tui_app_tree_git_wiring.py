@@ -13,9 +13,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from agent_tsumiki.commands.tui_app import TuiApp, _ExplorerTree
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
-from agent_tsumiki.commands.widgets.git_info_panel import GitInfoPanel
+from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
 
 
 def _git_env() -> dict[str, str]:

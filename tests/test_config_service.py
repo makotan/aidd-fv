@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from agent_tsumiki.services.config import (
+from aidd_fv.services.config import (
     CURRENT_VERSION,
     DEFAULT_RATIO,
     MIN_RIGHT_WIDTH,
@@ -172,14 +172,14 @@ def test_current_version_is_1() -> None:
 def test_get_config_path_with_xdg_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """🔵 XDG_CONFIG_HOME 設定時はそれを基底に解決する。"""
     monkeypatch.setenv("XDG_CONFIG_HOME", "/tmp/xdg")
-    assert get_config_path() == Path("/tmp/xdg/agent-tsumiki/config.yaml")
+    assert get_config_path() == Path("/tmp/xdg/aidd-fv/config.yaml")
 
 
 def test_get_config_path_without_xdg_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """🔵 XDG_CONFIG_HOME 未定義時は ~/.config/agent-tsumiki/config.yaml。"""
+    """🔵 XDG_CONFIG_HOME 未定義時は ~/.config/aidd-fv/config.yaml。"""
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: Path("/home/tester")))
-    assert get_config_path() == Path("/home/tester/.config/agent-tsumiki/config.yaml")
+    assert get_config_path() == Path("/home/tester/.config/aidd-fv/config.yaml")
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +190,7 @@ def test_get_config_path_without_xdg_env(monkeypatch: pytest.MonkeyPatch) -> Non
 def _set_xdg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """テスト用に XDG_CONFIG_HOME を tmp_path に向け、想定 config 経路を返す。"""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    return tmp_path / "agent-tsumiki" / "config.yaml"
+    return tmp_path / "aidd-fv" / "config.yaml"
 
 
 def test_load_config_missing_file_returns_default(
@@ -321,9 +321,7 @@ def test_save_config_atomic_via_os_replace(
     """🔵 os.replace を使った atomic write を行う(tempfile も残らない)。"""
     cfg_path = _set_xdg(monkeypatch, tmp_path)
 
-    with patch(
-        "agent_tsumiki.services.config.os.replace", wraps=os.replace
-    ) as mock_replace:
+    with patch("aidd_fv.services.config.os.replace", wraps=os.replace) as mock_replace:
         save_config(AppConfig(version=1, tree_width=30, right_width=40))
         assert mock_replace.called
 

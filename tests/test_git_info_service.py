@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tsumiki.services.git_info import (
+from aidd_fv.services.git_info import (
     GitCommandError,
     GitStatus,
     NotAGitRepoError,

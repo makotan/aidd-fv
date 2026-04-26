@@ -1,12 +1,12 @@
 # Project Overview
 
-agent-tsumiki: Python製のCLIツール。Typer + uv で構築。
+aidd-fv: Python製のCLIツール。Typer + uv で構築。
 
 ## Development Commands
 
 ```bash
 uv sync                         # 依存インストール
-uv run agent-tsumiki hello      # CLI実行
+uv run aidd-fv hello      # CLI実行
 uv run pytest                   # テスト実行
 uv run pytest --cov             # カバレッジ付きテスト
 uv run ruff check .             # Lint
@@ -23,12 +23,12 @@ uv add --dev <package>          # 開発依存追加
 - インポート順: 標準ライブラリ → サードパーティ → 自プロジェクト（Ruffの `I` ルールに準拠）
 - 文字列は double quote 統一（Ruffで自動整形）
 - 行長は88文字
-- 絶対インポートを使う（`from agent_tsumiki.cli import app`）
+- 絶対インポートを使う（`from aidd_fv.cli import app`）
 
 ## Project Rules
 
-- CLIエントリは `src/agent_tsumiki/cli.py` の `app` (Typer)。サブコマンドは `@app.command()` で追加
-- 新規サブコマンドは `src/agent_tsumiki/commands/<name>.py` に配置し、`cli.py` で `app.add_typer()` または直接登録
+- CLIエントリは `src/aidd_fv/cli.py` の `app` (Typer)。サブコマンドは `@app.command()` で追加
+- 新規サブコマンドは `src/aidd_fv/commands/<name>.py` に配置し、`cli.py` で `app.add_typer()` または直接登録
 - ユーザー向け出力は `typer.echo()` を使う（`print` を直接使わない）
 - エラーは `typer.echo(..., err=True)` で stderr に出し、`raise typer.Exit(code=1)` で終了
 - テストは `tests/test_<module>.py` に配置。`typer.testing.CliRunner` を使う

@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from agent_tsumiki.cli import app
-from agent_tsumiki.commands import tui as tui_module
+from aidd_fv.cli import app
+from aidd_fv.commands import tui as tui_module
 
 runner = CliRunner()
 

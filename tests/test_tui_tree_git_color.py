@@ -19,7 +19,7 @@ import pytest
 from rich.style import Style as RichStyle
 from rich.text import Text
 
-from agent_tsumiki.commands.tui_app import TuiApp, _ExplorerTree
+from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
 
 
 # ---------------------------------------------------------------------------

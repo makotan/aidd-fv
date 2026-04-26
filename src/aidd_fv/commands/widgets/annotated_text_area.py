@@ -1,0 +1,219 @@
+"""TASK-004: AnnotatedTextArea skeleton.
+
+🔵 Intent: TextArea を継承し、変更行 (added/modified/deleted) を保持する
+reactive と、対応する component classes を宣言する skeleton。
+インスタンス化時に tree-sitter-typescript / tree-sitter-ruby を
+register_language し、TextArea のシンタックスハイライト対象に追加する。
+
+NFR-005: 追加言語の register に失敗した場合は例外を握り潰して
+plain text fallback (TextArea のデフォルト言語のみで動作) する。
+本タスクでは render_line を override せず、後続タスク (007) で
+変更行マーカーを描画する想定。
+"""
+
+from __future__ import annotations
+
+from importlib.resources import files
+from typing import Any, Literal
+
+from rich.segment import Segment
+from rich.style import Style
+from textual.reactive import reactive
+from textual.strip import Strip
+from textual.widgets import TextArea
+
+ChangeKind = Literal["added", "modified", "deleted"]
+
+
+# 🔵 PRD §5.4: gutter 末尾 1 セルに描画するマーカー記号。
+_MARKER_BY_KIND: dict[ChangeKind, str] = {
+    "added": "▎",
+    "modified": "▎",
+    "deleted": "◢",
+}
+
+# 🔵 ChangeKind → COMPONENT_CLASSES 名のマップ。
+_COMPONENT_BY_KIND: dict[ChangeKind, str] = {
+    "added": "text-area--added-line",
+    "modified": "text-area--modified-line",
+    "deleted": "text-area--deleted-line",
+}
+
+
+class AnnotatedTextArea(TextArea):
+    """🔵 変更行マーカー付き TextArea (本タスクでは骨組みのみ)。"""
+
+    COMPONENT_CLASSES = TextArea.COMPONENT_CLASSES | {
+        "text-area--added-line",
+        "text-area--modified-line",
+        "text-area--deleted-line",
+    }
+
+    # 🔵 Intent: 行番号 (1-origin 想定) → 変更種別の dict。
+    # 後続タスクで render_line から参照される。
+    changed_lines: reactive[dict[int, ChangeKind]] = reactive(dict, init=False)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._register_extra_languages()
+
+    def _register_extra_languages(self) -> None:
+        """🔵 tree-sitter-typescript / ruby を register_language する。
+
+        tree-sitter-* パッケージが返す PyCapsule を tree_sitter.Language()
+        でラップしてから textual.TextArea.register_language に渡す。
+        textual の SyntaxAwareDocument は内部で Parser(self.language) を呼ぶが、
+        この第一引数は tree_sitter.Language インスタンスでなければ TypeError
+        になるため (NFR-005 / TASK-001 互換調査)、ラップが必須。
+
+        Language コンストラクタは wrapper バージョンに依存:
+          - >=0.23 系: ``Language(capsule)`` (単一引数)
+          - 旧来: ``Language(capsule, name)``
+        どちらも try/except TypeError で順に試す。各言語ごとに独立して
+        ラップ→登録するため、ある言語の TypeError が他言語に波及しない。
+
+        失敗 (パッケージ未インストール / API 変更 等) は握り潰し、
+        TextArea デフォルトの plain text fallback で動作する (NFR-005)。
+        """
+        try:
+            import tree_sitter
+            import tree_sitter_ruby as tsr
+            import tree_sitter_typescript as tst
+        except Exception:
+            # 🔵 NFR-005: 依存未インストールは plain text fallback。
+            return
+
+        try:
+            ts_q = (
+                files("aidd_fv.resources.tree_sitter.typescript")
+                .joinpath("highlights.scm")
+                .read_text(encoding="utf-8")
+            )
+            rb_q = (
+                files("aidd_fv.resources.tree_sitter.ruby")
+                .joinpath("highlights.scm")
+                .read_text(encoding="utf-8")
+            )
+        except Exception:
+            # 🔵 NFR-005: highlight クエリ読み込み失敗も plain text fallback。
+            return
+
+        # 🔵 順序固定 (typescript → tsx → ruby): TASK-001 注意事項。
+        for name, capsule, query in (
+            ("typescript", tst.language_typescript(), ts_q),
+            ("tsx", tst.language_tsx(), ts_q),
+            ("ruby", tsr.language(), rb_q),
+        ):
+            language = self._wrap_capsule_as_language(
+                tree_sitter.Language, capsule, name
+            )
+            if language is None:
+                # ラップ失敗時は当該言語のみ skip (他言語に波及させない)。
+                continue
+            try:
+                self.register_language(name, language, query)
+            except Exception:
+                # register_language 単独失敗も握り潰す (NFR-005)。
+                continue
+
+    @staticmethod
+    def _wrap_capsule_as_language(
+        language_cls: Any, capsule: Any, name: str
+    ) -> Any | None:
+        """🔵 PyCapsule を tree_sitter.Language インスタンスにラップする。
+
+        wrapper バージョン差異 (引数順序 / required-keyword 化) に備え
+        複数のシグネチャを順に試す。すべて失敗したら None を返す。
+        TypeError 以外の例外も握り潰し、他言語の登録に影響させない。
+        """
+        # >=0.23 系: 単一引数. 最も一般的なため先に試す。
+        try:
+            return language_cls(capsule)
+        except TypeError:
+            pass
+        except Exception:
+            return None
+        # 旧来: 位置引数 (capsule, name)
+        try:
+            return language_cls(capsule, name)
+        except TypeError:
+            pass
+        except Exception:
+            return None
+        # キーワード引数フォールバック (一部 wrapper で required-keyword 化)
+        try:
+            return language_cls(ptr=capsule, name=name)
+        except Exception:
+            return None
+
+    def watch_changed_lines(
+        self,
+        old: dict[int, ChangeKind],
+        new: dict[int, ChangeKind],
+    ) -> None:
+        """🔵 changed_lines が更新されたら再描画 (マーカー反映)。"""
+        self.refresh()
+
+    def render_line(self, y: int) -> Strip:
+        """🔵 変更行に gutter マーカーと行スタイルを重ねて描画する。
+
+        - line_num = y + 1 (scroll を加味したドキュメント行番号)
+        - kind = self.changed_lines.get(line_num): None なら base をそのまま返す
+        - kind あり:
+          1. base = super().render_line(y)
+          2. component_style = self.get_component_rich_style(<class>, default=null)
+          3. gutter 内最後の cell (`gutter_width - 1`) にマーカー記号を style 込みで挿入
+          4. テキスト部分 (gutter 以降) に component_style を apply
+          5. cell width は base と同一に保つ (Strip.adjust_cell_length)
+
+        textual の公開 API (`Strip.divide`, `Strip.apply_style`,
+        `Strip.adjust_cell_length`, `get_component_rich_style`,
+        `rich.segment.Segment`) のみを使用する (NFR-006)。
+        """
+        base = super().render_line(y)
+
+        # 🔵 ドキュメント行番号 (1-origin)。scroll_y を加味する。
+        _scroll_x, scroll_y = self.scroll_offset
+        line_num = y + scroll_y + 1
+        kind = self.changed_lines.get(line_num)
+        if kind is None:
+            return base
+
+        gutter_width = self.gutter_width
+        base_cell_length = base.cell_length
+
+        try:
+            component_style = self.get_component_rich_style(
+                _COMPONENT_BY_KIND[kind], default=Style.null()
+            )
+        except KeyError:
+            component_style = Style.null()
+
+        marker_char = _MARKER_BY_KIND[kind]
+
+        # ---- gutter が無い (show_line_numbers=False) ケース --------------------
+        if gutter_width <= 0:
+            text_strip = base.apply_style(component_style)
+            return text_strip.adjust_cell_length(base_cell_length)
+
+        # ---- gutter ありケース: gutter / text に分割 ------------------------
+        parts = base.divide([gutter_width, base_cell_length])
+        gutter_strip = parts[0] if len(parts) >= 1 else base
+        text_strip = parts[1] if len(parts) >= 2 else Strip([], 0)
+
+        # gutter 末尾 1 セルをマーカーで置換 ({gutter_width-1} 位置)。
+        marker_pos = gutter_width - 1
+        # gutter_strip を [marker_pos, gutter_width] で分割し末尾セルを差替える。
+        gutter_parts = gutter_strip.divide([marker_pos, gutter_width])
+        gutter_head = gutter_parts[0] if len(gutter_parts) >= 1 else Strip([], 0)
+
+        # マーカー記号は cell length 1 を想定。Segment 単独で構築する。
+        marker_segment = Segment(marker_char, component_style)
+        marker_strip = Strip([marker_segment], 1)
+
+        # テキスト部に component_style を適用 (added/modified は背景、deleted は色)。
+        styled_text_strip = text_strip.apply_style(component_style)
+
+        combined = Strip.join([gutter_head, marker_strip, styled_text_strip])
+        # 万一 cell_length が base とずれたら base 側に揃える (NFR: 描画破綻防止)。
+        return combined.adjust_cell_length(base_cell_length)

@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from agent_tsumiki.commands.tui_app import _ExplorerTree
-from agent_tsumiki.commands.widgets import explorer_tree as explorer_tree_module
+from aidd_fv.commands.tui_app import _ExplorerTree
+from aidd_fv.commands.widgets import explorer_tree as explorer_tree_module
 
 
 # 🔵 Intent: refresh_git_status の単体検証では Textual の App コンテキストが

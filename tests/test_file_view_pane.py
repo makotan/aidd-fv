@@ -10,9 +10,9 @@ from pathlib import Path
 
 from textual.widgets import TabbedContent, TabPane, TextArea
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
-from agent_tsumiki.services.file_io import (
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.services.file_io import (
     BinaryFileError,
     FileContent,
     FileTooLargeError,
@@ -296,3 +296,7 @@ async def test_view_pane_replaces_placeholder_in_layout(tmp_path: Path) -> None:
         diff_tab = tabs.query_one("#diff-tab", TabPane)
         assert view_tab is not None
         assert diff_tab is not None
+
+
+# --- TASK-009: AnnotatedTextArea integration tests are split out into ----------
+# tests/test_file_view_pane_changed_lines.py to keep this file under 500 lines.

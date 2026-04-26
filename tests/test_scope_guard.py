@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-SRC_ROOT = Path("src/agent_tsumiki")
+SRC_ROOT = Path("src/aidd_fv")
 
 
 def _read_all_py() -> str:

@@ -22,8 +22,8 @@ from pathlib import Path
 import pytest
 from textual.widgets import TextArea
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 
 
 async def test_file_load_smoke_under_500ms(tmp_git_repo: Path) -> None:
@@ -79,7 +79,7 @@ async def test_file_load_strict_100ms(tmp_git_repo: Path) -> None:
 
 async def test_2mb_file_loads(tmp_git_repo: Path) -> None:
     """🔵 境界値: 2MB ぴったりのファイルでも load 成功 (FileTooLargeError でない)."""
-    from agent_tsumiki.services.file_io import MAX_FILE_SIZE_BYTES
+    from aidd_fv.services.file_io import MAX_FILE_SIZE_BYTES
 
     target = tmp_git_repo / "boundary.txt"
     # 2MB ぴったり (= MAX_FILE_SIZE_BYTES). MAX_FILE_SIZE_BYTES 超過のときのみ

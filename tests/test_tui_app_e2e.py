@@ -14,11 +14,11 @@ from typing import Any
 from rich.text import Text
 from textual.widgets import Button, RichLog, TextArea
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.ai_chat_panel import AIChatPanel
-from agent_tsumiki.commands.widgets.ai_command_palette import AICommandPalette
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
-from agent_tsumiki.commands.widgets.git_info_panel import GitInfoPanel
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
+from aidd_fv.commands.widgets.ai_command_palette import AICommandPalette
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
 from tests.conftest import FakeAIAgent
 
 

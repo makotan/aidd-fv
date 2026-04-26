@@ -6,11 +6,11 @@ from pathlib import Path
 
 from textual.widgets import DirectoryTree, Footer, Header
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.ai_chat_panel import AIChatPanel
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
-from agent_tsumiki.commands.widgets.git_info_panel import GitInfoPanel
-from agent_tsumiki.services.ai_agent import ChatTurn, FileContext
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
+from aidd_fv.services.ai_agent import ChatTurn, FileContext
 
 
 class FakeAgent:

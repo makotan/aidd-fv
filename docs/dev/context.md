@@ -29,7 +29,7 @@
 ```
 project-root/
 ├── src/
-│   └── agent_tsumiki/        # メインパッケージ
+│   └── aidd_fv/        # メインパッケージ
 │       ├── __init__.py
 │       ├── cli.py            # Typer app 定義・コマンド登録（エントリポイント）
 │       ├── commands/         # サブコマンド実装 🟡
@@ -93,12 +93,12 @@ project-root/
 
 | Module | File | Purpose |
 |--------|------|---------|
-| CLI Entry | `src/agent_tsumiki/cli.py` | Typer app 定義・サブコマンド登録 🟡 |
-| Package Init | `src/agent_tsumiki/__init__.py` | パッケージ初期化 🟡 |
-| TUI Subcommand | `src/agent_tsumiki/commands/tui.py` | `agent-tsumiki tui` サブコマンド定義 🔵 |
-| TUI App | `src/agent_tsumiki/commands/tui_app.py` | TuiApp 本体（Textual / 3 ペインレイアウト） 🔵 |
-| Splitter Widget | `src/agent_tsumiki/commands/widgets/splitter.py` | ペイン境界のドラッグリサイズ widget（tree↔view, view↔right） 🔵 |
-| Config Service | `src/agent_tsumiki/services/config.py` | `AppConfig` (frozen dataclass) + `load_config`/`save_config` (YAML, atomic via os.replace) + `compute_initial_widths`/`clamp_widths` 幅計算ヘルパ 🔵 |
+| CLI Entry | `src/aidd_fv/cli.py` | Typer app 定義・サブコマンド登録 🟡 |
+| Package Init | `src/aidd_fv/__init__.py` | パッケージ初期化 🟡 |
+| TUI Subcommand | `src/aidd_fv/commands/tui.py` | `aidd-fv tui` サブコマンド定義 🔵 |
+| TUI App | `src/aidd_fv/commands/tui_app.py` | TuiApp 本体（Textual / 3 ペインレイアウト） 🔵 |
+| Splitter Widget | `src/aidd_fv/commands/widgets/splitter.py` | ペイン境界のドラッグリサイズ widget（tree↔view, view↔right） 🔵 |
+| Config Service | `src/aidd_fv/services/config.py` | `AppConfig` (frozen dataclass) + `load_config`/`save_config` (YAML, atomic via os.replace) + `compute_initial_widths`/`clamp_widths` 幅計算ヘルパ 🔵 |
 | Tests | `tests/test_cli.py` | CLI スモークテスト 🟡 |
 | Project Config | `pyproject.toml` | 依存・スクリプト・ツール設定 🟡 |
 
@@ -108,7 +108,7 @@ project-root/
 |---------|------------|
 | `uv sync` | Install dependencies |
 | `uv run pytest` | Run all tests |
-| `uv run agent-tsumiki` | Run CLI (entry registered in `[project.scripts]`) 🟡 |
+| `uv run aidd-fv` | Run CLI (entry registered in `[project.scripts]`) 🟡 |
 | `uv run ruff check .` | Run linter |
 | `uv run ruff format .` | Format code |
 | `uv run ruff format --check .` | Check formatting (CI) |
@@ -118,6 +118,6 @@ project-root/
 - **チーム規模**: 個人・プロトタイプ。迅速な立ち上げ優先で、堅牢性より動作確認・反復速度を重視。
 - **Ruff 設定方針** 🟡: `select = ["E", "F"]`（個人規模の最小セット）。必要に応じて `I`（isort）, `UP`（pyupgrade）を追加。
 - **Python バージョン**: `>=3.12` を pyproject.toml の `project.requires-python` に指定。
-- **CLI エントリ登録**: `pyproject.toml` の `[project.scripts]` に `agent-tsumiki = "agent_tsumiki.cli:app"` を登録（Typer の `app` を `__call__` 可能にするため `if __name__ == "__main__": app()` ガードも追加） 🟡。
+- **CLI エントリ登録**: `pyproject.toml` の `[project.scripts]` に `aidd-fv = "aidd_fv.cli:app"` を登録（Typer の `app` を `__call__` 可能にするため `if __name__ == "__main__": app()` ガードも追加） 🟡。
 - **追加ツール**: なし（CI/CD は未導入。後から `.github/workflows/ci.yml` を追加可能）。
 - **Docker**: 未導入（ローカルに uv + Python 3.12 をインストールして開発）。

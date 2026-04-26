@@ -16,9 +16,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from agent_tsumiki.commands.tui_app import TuiApp
-from agent_tsumiki.commands.widgets.file_view_pane import FileViewPane
-from agent_tsumiki.services.file_io import EditorLaunchError, FileContent
+from aidd_fv.commands.tui_app import TuiApp
+from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from aidd_fv.services.file_io import EditorLaunchError, FileContent
 
 
 class FakeFileIO:

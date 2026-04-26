@@ -1,6 +1,6 @@
-# agent-tsumiki
+# aidd-fv
 
-agent-tsumiki CLI.
+aidd-fv CLI.
 
 ## Requirements
 
@@ -16,8 +16,8 @@ uv sync
 ## Usage
 
 ```bash
-uv run agent-tsumiki hello
-uv run agent-tsumiki hello --name tsumiki
+uv run aidd-fv hello
+uv run aidd-fv hello --name tsumiki
 ```
 
 ## Development
@@ -29,7 +29,7 @@ uv run ruff format .           # Format
 uv run ruff format --check .   # Check formatting (CI)
 ```
 
-## TUI モード（agent-tsumiki tui）
+## TUI モード（aidd-fv tui）
 
 ### セットアップ
 
@@ -43,11 +43,11 @@ uv run ruff format --check .   # Check formatting (CI)
 
 ### 起動
 
-- `agent-tsumiki tui` — カレントディレクトリをルートに起動
-- `agent-tsumiki tui ./src` — 指定パスをルートに起動
-- `agent-tsumiki tui --no-ai` — AI 機能を無効化して起動
-- `agent-tsumiki tui --show-hidden` — 隠しファイルを表示
-- `agent-tsumiki tui --model openai/gpt-4o-mini` — モデル切替（hermes-agent 形式）
+- `aidd-fv tui` — カレントディレクトリをルートに起動
+- `aidd-fv tui ./src` — 指定パスをルートに起動
+- `aidd-fv tui --no-ai` — AI 機能を無効化して起動
+- `aidd-fv tui --show-hidden` — 隠しファイルを表示
+- `aidd-fv tui --model openai/gpt-4o-mini` — モデル切替（hermes-agent 形式）
 
 ### キーバインド
 
@@ -78,8 +78,8 @@ TUI のペイン幅などは終了時に YAML として永続化され、次回�
 
 優先順位は次の通り。
 
-1. `$XDG_CONFIG_HOME/agent-tsumiki/config.yaml`（`XDG_CONFIG_HOME` 設定時）
-2. `~/.config/agent-tsumiki/config.yaml`（未設定時のフォールバック）
+1. `$XDG_CONFIG_HOME/aidd-fv/config.yaml`（`XDG_CONFIG_HOME` 設定時）
+2. `~/.config/aidd-fv/config.yaml`（未設定時のフォールバック）
 
 #### YAML スキーマ
 

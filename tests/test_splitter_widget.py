@@ -8,7 +8,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal
 from textual.widgets import Static
 
-from agent_tsumiki.commands.widgets.splitter import Splitter
+from aidd_fv.commands.widgets.splitter import Splitter
 
 
 class _Harness(App[None]):

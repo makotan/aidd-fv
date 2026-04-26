@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from agent_tsumiki.commands.tui_ai_context import (
+from aidd_fv.commands.tui_ai_context import (
     FILE_EXCERPT_MAX_LINES,
     build_diff_context,
     build_file_context,
 )
-from agent_tsumiki.services.ai_agent import FileContext
-from agent_tsumiki.services.file_io import (
+from aidd_fv.services.ai_agent import FileContext
+from aidd_fv.services.file_io import (
     BinaryFileError,
     FileContent,
     FileTooLargeError,
