@@ -212,6 +212,59 @@ async def test_diff_tab_for_different_paths(tmp_path: Path) -> None:
         assert any(c["path"] == b for c in git.get_diff_calls)
 
 
+async def test_load_file_while_diff_tab_active_refreshes_diff(
+    tmp_path: Path,
+) -> None:
+    # 🔵 Bug regression: Diff タブをアクティブにしたまま tree で別ファイルを
+    # 選択しても DiffView が更新されなかった事象を防ぐ。
+    a = tmp_path / "a.txt"
+    a.write_text("a")
+    b = tmp_path / "b.txt"
+    b.write_text("b")
+    git = FakeGitInfo(branch="main", status_short="", diff="")
+    fio = FakeFileIO(
+        content_map={
+            a: _make_content(a, "a"),
+            b: _make_content(b, "b"),
+        }
+    )
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
+    async with app.run_test() as pilot:
+        pane = pilot.app.query_one(FileViewPane)
+        pane.load_file(a)
+        await pilot.pause()
+        tabs = pane.query_one("#tabs", TabbedContent)
+        tabs.active = "diff-tab"
+        await pilot.pause()
+        # 切替時に a.txt の diff が取得済み。以降は b.txt の取得有無を確認する。
+        before = len(git.get_diff_calls)
+        # Diff タブのまま別ファイルを load_file (tree 選択を模擬)。
+        pane.load_file(b)
+        await pilot.pause()
+        new_calls = git.get_diff_calls[before:]
+        assert any(c["path"] == b for c in new_calls), (
+            "Diff タブがアクティブな状態で load_file(b) しても b.txt の diff が"
+            "取得されていない。"
+        )
+
+
+async def test_load_file_while_view_tab_active_does_not_fetch_diff(
+    tmp_path: Path,
+) -> None:
+    # 🔵 NFR-001 維持: View タブがアクティブな間は load_file で get_diff が
+    # 呼ばれてはいけない (lazy 取得)。
+    a = tmp_path / "a.txt"
+    a.write_text("a")
+    git = FakeGitInfo(branch="main", status_short="", diff="")
+    fio = FakeFileIO(content_map={a: _make_content(a, "a")})
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
+    async with app.run_test() as pilot:
+        pane = pilot.app.query_one(FileViewPane)
+        pane.load_file(a)
+        await pilot.pause()
+        assert git.get_diff_calls == []
+
+
 async def test_diff_tab_no_op_when_no_path_loaded(tmp_path: Path) -> None:
     """🔵 _loaded が None (未選択) の Diff タブ切替では show_diff 経路に入らない。"""
     git = FakeGitInfo()

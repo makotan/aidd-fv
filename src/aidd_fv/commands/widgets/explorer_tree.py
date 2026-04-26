@@ -67,6 +67,7 @@ class _ExplorerTree(DirectoryTree):
         self._show_hidden = show_hidden
         self._status_map: dict[Path, StatusCode] = {}
         self._dirty_dirs: set[Path] = set()
+        self._root_resolved: Path = Path(path).resolve()
 
     def filter_paths(self, paths: Iterable[Path]) -> Iterable[Path]:
         # 🔵 Intent: show_hidden=False のときは先頭が "." のエントリを除外する。
@@ -79,9 +80,35 @@ class _ExplorerTree(DirectoryTree):
         # を順に呼び、内部キャッシュを更新したのち self.refresh() で再描画を促す。
         # 非 git リポジトリでは get_status_map が空辞書を返すので例外は発生しない。
         cwd = Path(self.path).resolve()
+        self._root_resolved = cwd
         self._status_map = get_status_map(cwd)
         self._dirty_dirs = compute_dirty_dirs(self._status_map, root=cwd)
         self.refresh()
+
+    def _git_class_for(self, path: Path, *, is_dir: bool) -> str | None:
+        # 🟡 Intent: render_label から呼ばれる git クラス解決ヘルパ。
+        #   優先順位:
+        #     1. _status_map 直接ヒット (ファイル/ディレクトリ問わず)。
+        #        porcelain は `?? newdir/` のようにディレクトリ単位で報告する
+        #        ことがあり、その場合 _status_map のキーがディレクトリになる。
+        #     2. 未追跡ディレクトリ祖先の伝播。
+        #        親方向に _status_map を辿り、code == "untracked" の祖先が
+        #        あれば配下のノードを untracked 色で塗る (git が中身を列挙
+        #        しないため、これが無いと配下が全て無色になる)。
+        #     3. ディレクトリの集約色 (_dirty_dirs)。
+        direct = self._status_map.get(path)
+        if direct is not None:
+            return _GIT_STATUS_CLASS[direct]
+        # 親方向に untracked ディレクトリを探索 (tree root を上限とする)。
+        for parent in path.parents:
+            if parent == self._root_resolved:
+                break
+            ancestor_code = self._status_map.get(parent)
+            if ancestor_code == "untracked":
+                return _GIT_STATUS_CLASS["untracked"]
+        if is_dir and path in self._dirty_dirs:
+            return _GIT_DIR_DIRTY_CLASS
+        return None
 
     def render_label(
         self,
@@ -97,20 +124,11 @@ class _ExplorerTree(DirectoryTree):
         if node.data is None:
             return text
         path = Path(node.data.path).resolve()
-        class_name: str | None = None
-        # 🔵 ファイル/ディレクトリ判定: 実体を確認する (Path.is_dir)。
-        # ディレクトリならば _dirty_dirs を、ファイルならば _status_map を引く。
         try:
             is_dir = path.is_dir()
         except OSError:
             is_dir = False
-        if is_dir:
-            if path in self._dirty_dirs:
-                class_name = _GIT_DIR_DIRTY_CLASS
-        else:
-            code = self._status_map.get(path)
-            if code is not None:
-                class_name = _GIT_STATUS_CLASS[code]
+        class_name = self._git_class_for(path, is_dir=is_dir)
         if class_name is not None:
             git_style = self.get_component_rich_style(class_name)
             text.stylize(git_style)

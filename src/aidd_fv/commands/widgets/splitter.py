@@ -18,7 +18,7 @@ class Splitter(Static):
     """🔵 Intent: 1 セル幅の縦線。ドラッグで隣接ペインの幅を変更する。"""
 
     DEFAULT_CSS = """
-    Splitter { width: 1; background: $primary 30%; }
+    Splitter { width: 1; height: 1fr; background: $primary 30%; }
     Splitter:hover { background: $primary 80%; }
     """
 

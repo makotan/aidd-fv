@@ -12,6 +12,7 @@
 /* TASK-005: Splitter スタイル（テーマ統一のため Splitter.DEFAULT_CSS を上書き） */
 Splitter {
     width: 1;
+    height: 1fr;
     background: $primary 30%;
 }
 

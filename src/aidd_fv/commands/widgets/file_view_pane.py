@@ -108,6 +108,7 @@ class FileViewPane(Widget):
             self._current_path = path
             self.dirty = False
             self._recompute_changed_lines()
+            self._refresh_diff_if_active()
             return
         except BinaryFileError:
             self._suppress_changed += 1
@@ -116,6 +117,7 @@ class FileViewPane(Widget):
             self._current_path = path
             self.dirty = False
             self._recompute_changed_lines()
+            self._refresh_diff_if_active()
             return
 
         self._loaded = content
@@ -133,6 +135,21 @@ class FileViewPane(Widget):
             text_area.language = None
         self.dirty = False
         self._recompute_changed_lines()
+        self._refresh_diff_if_active()
+
+    # 🟡 Intent: Diff タブがアクティブなときに別ファイルが選択された場合、
+    # `on_tabbed_content_tab_activated` はタブ切替時しか発火しないため、
+    # ここで明示的に DiffView.show_diff を呼んで追従させる。View タブが
+    # アクティブな間は呼ばないので NFR-001 (選択 100ms / lazy 取得) を維持する。
+    def _refresh_diff_if_active(self) -> None:
+        if self._current_path is None:
+            return
+        try:
+            tabs = self.query_one("#tabs", TabbedContent)
+        except Exception:
+            return
+        if tabs.active == "diff-tab":
+            self.show_diff(self._current_path)
 
     # 🔵 Intent: 現在のパスを再読込する。未ロード時は no-op。
     def reload(self) -> None:

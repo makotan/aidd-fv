@@ -200,11 +200,16 @@ class DiffView(Static):
     # 🔵 Intent: COMPONENT_CLASSES から `get_component_rich_style` で Style を
     # 取得し DiffStyles を組み立てる。default は `Style.null()` を返すため、
     # CSS 未定義 / theme 切替直後でも null fallback で安全に動く。
+    # 🟡 Intent: partial=True で「component class が CSS で明示した属性」だけを
+    # 取り出す。on_mount タイミングでは親 widget の `color` が未解決のため、
+    # partial=False だと `background` のみ指定したクラスに対して foreground を
+    # bgcolor と同値で埋めてしまい文字が消える事象があった。partial 取得なら
+    # foreground は実描画時に親から継承され、文字が見えなくなる事故を防げる。
     def _build_styles(self) -> DiffStyles:
         kwargs: dict[str, Style] = {}
         for field, component in _STYLE_FIELD_TO_COMPONENT.items():
             kwargs[field] = self.get_component_rich_style(
-                component, default=Style.null()
+                component, partial=True, default=Style.null()
             )
         return DiffStyles(**kwargs)
 

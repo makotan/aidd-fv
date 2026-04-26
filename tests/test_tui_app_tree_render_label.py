@@ -120,6 +120,87 @@ async def test_render_label_no_match_does_not_apply_git_class(
             )
 
 
+async def test_render_label_colors_untracked_directory(tmp_path: Path) -> None:
+    # 🔵 Bug regression: `git status --porcelain` は新規ディレクトリを
+    # `?? newdir/` のように 1 行で報告する。`_status_map` のキーが
+    # ディレクトリそのものになるケースで色が付かない不具合を防ぐ。
+    sub = tmp_path / "newdir"
+    sub.mkdir()
+    (sub / "inside.txt").write_text("y")
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test() as pilot:
+        tree, node = await _get_tree_and_node_for_path(pilot, sub)
+        tree._status_map = {sub.resolve(): "untracked"}
+        tree._dirty_dirs = set()
+        tree._root_resolved = tmp_path.resolve()
+        text = tree.render_label(node, Style(), Style())
+        expected = tree.get_component_rich_style(_GIT_STATUS_CLASS["untracked"])
+        assert _spans_contain_style(text, expected)
+
+
+async def test_render_label_propagates_untracked_dir_to_children(
+    tmp_path: Path,
+) -> None:
+    # 🔵 Bug regression: porcelain は untracked dir 配下のファイルを列挙
+    # しないため、子ノードにも untracked 色を伝播させる必要がある。
+    sub = tmp_path / "newdir"
+    sub.mkdir()
+    inner = sub / "inside.txt"
+    inner.write_text("y")
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test() as pilot:
+        tree = pilot.app.query_one("#tree", _ExplorerTree)
+        tree.root.expand()
+        await pilot.pause()
+        # 子ノード (newdir) を展開し、その配下のファイルノードを取得する。
+        sub_resolved = sub.resolve()
+        sub_node = None
+        for child in tree.root.children:
+            if child.data is None:
+                continue
+            if Path(child.data.path).resolve() == sub_resolved:
+                sub_node = child
+                break
+        assert sub_node is not None
+        sub_node.expand()
+        await pilot.pause()
+        inner_resolved = inner.resolve()
+        file_node = None
+        for child in sub_node.children:
+            if child.data is None:
+                continue
+            if Path(child.data.path).resolve() == inner_resolved:
+                file_node = child
+                break
+        assert file_node is not None
+        tree._status_map = {sub_resolved: "untracked"}
+        tree._dirty_dirs = set()
+        tree._root_resolved = tmp_path.resolve()
+        text = tree.render_label(file_node, Style(), Style())
+        expected = tree.get_component_rich_style(_GIT_STATUS_CLASS["untracked"])
+        assert _spans_contain_style(text, expected)
+
+
+async def test_render_label_colors_directory_directly_in_status_map(
+    tmp_path: Path,
+) -> None:
+    # 🔵 Bug regression: submodule 等で porcelain がディレクトリパスに
+    # `M` 等の status を付けて返すケース。`_status_map` 直接ヒットを
+    # ディレクトリでも適用する。
+    sub = tmp_path / "submod"
+    sub.mkdir()
+    (sub / ".keep").write_text("")
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test() as pilot:
+        tree, node = await _get_tree_and_node_for_path(pilot, sub)
+        tree._status_map = {sub.resolve(): "modified"}
+        tree._dirty_dirs = set()
+        tree._root_resolved = tmp_path.resolve()
+        text = tree.render_label(node, Style(), Style())
+        expected = tree.get_component_rich_style(_GIT_STATUS_CLASS["modified"])
+        assert _spans_contain_style(text, expected)
+
+
 async def test_render_label_returns_parent_text_when_data_is_none(
     tmp_path: Path,
 ) -> None:
