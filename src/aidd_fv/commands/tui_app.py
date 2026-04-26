@@ -41,6 +41,11 @@ from aidd_fv.commands.widgets.explorer_tree import (
 )
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
+from aidd_fv.commands.widgets.help_screen import (
+    HELP_KEY,
+    HelpScreen,
+    _resolve_current_pane,
+)
 from aidd_fv.commands.widgets.splitter import Splitter
 from aidd_fv.services.ai_agent import AIAgent, FileContext
 from aidd_fv.services.config import (
@@ -71,6 +76,7 @@ class TuiApp(App[None]):
         Binding("ctrl+a", "ai_palette", "AI palette"),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+b", "toggle_right_pane", "Right pane"),
+        Binding(HELP_KEY, "show_help", "Help"),
     ]
 
     current_path: reactive[Path | None] = reactive(None)
@@ -268,6 +274,12 @@ class TuiApp(App[None]):
 
     def _notify_error(self, msg: str) -> None:
         notify_error(self, msg)
+
+    def action_show_help(self) -> None:
+        # 🔵 PRD F-01: `?` で HelpScreen を push。
+        # Modal push でフォーカスが奪われるため current pane を先に解決して渡す。
+        current = _resolve_current_pane(self)
+        self.push_screen(HelpScreen(current_pane=current))
 
     def action_ai_palette(self) -> None:
         # 🔵 FR-109: Ctrl+A で AICommandPalette。AI 無効なら bell。

@@ -76,3 +76,29 @@ _ExplorerTree > .directory-tree--git-dir-dirty { color: #F9E2AF; }
 AnnotatedTextArea > .text-area--added-line    { background: $success 10%; }
 AnnotatedTextArea > .text-area--modified-line { background: $accent 10%; }
 AnnotatedTextArea > .text-area--deleted-line  { color: $error; }
+
+/* shortcut-help-overlay: HelpScreen modal (PRD §5.4) */
+HelpScreen {
+    align: center middle;
+}
+
+HelpScreen > TabbedContent {
+    width: 80%;
+    height: 80%;
+    background: $panel;
+    border: thick $primary;
+}
+
+HelpScreen .help-section-heading {
+    margin: 1 0 0 0;
+    color: $accent;
+    text-style: bold;
+}
+
+HelpScreen .help-row {
+    height: 1;
+}
+
+HelpScreen .help-empty {
+    color: $text-muted;
+}

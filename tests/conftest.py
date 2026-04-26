@@ -14,6 +14,19 @@ import pytest
 from aidd_fv.services.ai_agent import ChatTurn, FileContext
 
 
+@pytest.fixture(autouse=True)
+def _isolate_user_config(
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 🔵 ユーザー実環境の ~/.config/aidd-fv/config.yaml が
+    # right_visible=False などを持っているとテストで AIChatPanel が
+    # 非表示の親 (#right) 配下になり RichLog が描画されない。
+    # XDG_CONFIG_HOME を tmp に向けて毎テスト独立させる。
+    config_root = tmp_path_factory.mktemp("xdg-config")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_root))
+
+
 def _git_env() -> dict[str, str]:
     return {
         **os.environ,
