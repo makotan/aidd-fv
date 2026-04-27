@@ -2,55 +2,19 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
 from aidd_fv.services.git_info import get_changed_lines
-
-
-def _git_env() -> dict[str, str]:
-    # 🔵 グローバル / システム設定の影響を排除し、author/committer を固定する。
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-
-
-def _run(cwd: Path, args: list[str]) -> None:
-    subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        env=_git_env(),
-    )
-
-
-def _init_repo(cwd: Path) -> None:
-    _run(cwd, ["init", "-b", "main"])
-
-
-def _commit_file(cwd: Path, rel: str, content: str, message: str = "init") -> None:
-    (cwd / rel).write_text(content, encoding="utf-8")
-    _run(cwd, ["add", rel])
-    _run(cwd, ["commit", "-m", message])
+from tests.conftest import make_git_repo, run_git
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """🔵 1 ファイル (file.txt) が初期コミット済みの空 repo を返す。"""
-    _init_repo(tmp_path)
-    _commit_file(tmp_path, "file.txt", "a\nb\nc\n", message="init")
-    return tmp_path
+    return make_git_repo(tmp_path, {"file.txt": "a\nb\nc\n"})
 
 
 def test_non_git_dir_returns_empty(tmp_path: Path) -> None:
@@ -60,7 +24,7 @@ def test_non_git_dir_returns_empty(tmp_path: Path) -> None:
 
 def test_git_init_without_head_returns_empty(tmp_path: Path) -> None:
     # 🔵 仕様: git init 直後 (HEAD 無し) は git diff HEAD が失敗 → {}。
-    _init_repo(tmp_path)
+    make_git_repo(tmp_path, files=None, initial_commit=False)
     target = tmp_path / "new.txt"
     target.write_text("hello\n", encoding="utf-8")
     assert get_changed_lines(tmp_path, target) == {}
@@ -91,7 +55,7 @@ def test_staged_only_changes_detected(repo: Path) -> None:
     # 🔵 仕様: staged のみ (git add 後) も git diff HEAD で検出される。
     target = repo / "file.txt"
     target.write_text("a\nB\nc\n", encoding="utf-8")
-    _run(repo, ["add", "file.txt"])
+    run_git(repo, "add", "file.txt")
     result = get_changed_lines(repo, target)
     assert result == {2: "modified"}
 
@@ -101,7 +65,7 @@ def test_staged_plus_unstaged_combined(repo: Path) -> None:
     target = repo / "file.txt"
     # staged: 行 2 を変更
     target.write_text("a\nB\nc\n", encoding="utf-8")
-    _run(repo, ["add", "file.txt"])
+    run_git(repo, "add", "file.txt")
     # unstaged: さらに末尾に 1 行追加
     target.write_text("a\nB\nc\nD\n", encoding="utf-8")
     result = get_changed_lines(repo, target)
@@ -128,9 +92,8 @@ def test_absolute_path_works(repo: Path) -> None:
 
 def test_large_file_under_100ms(tmp_path: Path) -> None:
     # 🔵 NFR-001 配慮: 1000 行 + 100 変更行でも 100ms 以内に返る smoke。
-    _init_repo(tmp_path)
     lines = [f"line-{i}\n" for i in range(1000)]
-    _commit_file(tmp_path, "big.txt", "".join(lines), message="init")
+    make_git_repo(tmp_path, {"big.txt": "".join(lines)})
     # 100 行を modified に変更 (行 100..199)。
     for i in range(100, 200):
         lines[i] = f"line-{i}-changed\n"

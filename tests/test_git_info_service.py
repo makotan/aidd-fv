@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -18,6 +16,7 @@ from aidd_fv.services.git_info import (
     get_status_short,
     is_git_repo,
 )
+from tests.conftest import run_git
 
 
 def test_is_git_repo_true(git_repo: Path) -> None:
@@ -91,26 +90,8 @@ def test_get_status_non_git_raises(non_git_dir: Path) -> None:
 
 
 def test_detached_head_returns_marker(git_repo: Path) -> None:
-    env = {
-        **os.environ,
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-    rev = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=git_repo,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=env,
-    ).stdout.strip()
-    subprocess.run(
-        ["git", "checkout", "--detach", rev],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    rev = run_git(git_repo, "rev-parse", "HEAD").stdout.decode().strip()
+    run_git(git_repo, "checkout", "--detach", rev)
     assert get_branch(git_repo) == "(detached)"
 
 

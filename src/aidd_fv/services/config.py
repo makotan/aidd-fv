@@ -25,6 +25,42 @@ DEFAULT_RATIO: tuple[int, int, int] = (2, 4, 1)
 CURRENT_VERSION: int = 1
 
 
+# 🔵 Intent: AI ローカル LLM 接続設定 (PRD §5.2)。LM Studio / OpenAI 互換 API を想定。
+#   api_key は LM Studio ではデフォルト不要なので空文字を許容する。
+@dataclass(frozen=True)
+class AILocalConfig:
+    """🔵 ローカル LLM (OpenAI 互換 API) への接続設定。
+
+    base_url: OpenAI 互換エンドポイント (LM Studio 既定: http://localhost:1234/v1)
+    model: 既定モデル名 (実用性は今後再評価)
+    api_key: LM Studio はデフォルト不要なので空文字許容
+    """
+
+    base_url: str = "http://localhost:1234/v1"
+    model: str = "lmstudio-community/Llama-3.2-3B-Instruct"
+    api_key: str = ""
+
+
+# 🔵 Intent: クラウド側 AI プロバイダ設定。今後 provider 種別追加時の拡張ポイント。
+@dataclass(frozen=True)
+class AICloudConfig:
+    """🔵 クラウド AI プロバイダ設定。既存 DEFAULT_MODEL を踏襲。"""
+
+    model: str = "anthropic/claude-sonnet-4"
+
+
+# 🔵 Intent: AI 機能全体の設定ルート。provider で local/cloud を切り替える。
+#   frozen dataclass のデフォルト値に他 frozen dataclass を直接置くのは安全
+#   (hashable & immutable)。
+@dataclass(frozen=True)
+class AIConfig:
+    """🔵 AI 機能全体のルート設定。provider で local/cloud を切り替える。"""
+
+    provider: str = "local"
+    local: AILocalConfig = AILocalConfig()
+    cloud: AICloudConfig = AICloudConfig()
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """🔵 YAML 永続化対象のイミュータブル設定値オブジェクト。
@@ -32,6 +68,7 @@ class AppConfig:
     tree_width / right_width が None の場合は「未保存=初期比率を使う」を意味する。
     🔵 right_visible はタスク001で追加。デフォルト True で後方互換維持。
     🔵 theme はテーマ永続化タスク001で追加。None = Textual 既定テーマを使う。
+    🔵 ai は ai-local-llm タスク001で追加。None = AI 機能未設定 (既定挙動)。
     """
 
     version: int
@@ -39,6 +76,7 @@ class AppConfig:
     right_width: int | None
     right_visible: bool = True
     theme: str | None = None
+    ai: AIConfig | None = None
 
 
 def compute_initial_widths(
@@ -131,6 +169,8 @@ _WARN_VALUE_CLAMPED: str = "config.yaml の値が下限を下回ったためク�
 _WARN_RIGHT_VISIBLE_INVALID: str = "panes.right_visible は bool である必要があります"
 # 🔵 タスク002: トップレベル theme が文字列でない場合の警告 (PRD §3.1.3)
 _WARN_THEME_INVALID: str = "config.yaml の theme は文字列である必要があります"
+# 🔵 ai-local-llm タスク002: ai セクション不正時の警告 (PRD §3.1 FR-03)
+_WARN_AI_INVALID: str = "config.yaml の ai セクションが不正、既定値で起動"
 
 # 🔵 ファイル無し / スキーマ不正時に返す既定 AppConfig (tree_width/right_width 未保存)
 _DEFAULT_CONFIG: AppConfig = AppConfig(
@@ -175,6 +215,95 @@ def _read_right_visible(panes: dict, warnings: list[str]) -> bool:
         return v
     warnings.append(_WARN_RIGHT_VISIBLE_INVALID)
     return True
+
+
+# 🔵 Intent: ai-local-llm タスク002。`ai` セクションを安全にパースし AIConfig を返す。
+#   - キー欠落            → None, 警告なし (旧 YAML 後方互換)
+#   - dict 以外            → None + _WARN_AI_INVALID
+#   - provider 不正        → 既定 AIConfig + _WARN_AI_INVALID
+#   - local/cloud 不正     → 該当 dataclass を既定値 + _WARN_AI_INVALID
+#   - フィールド型不正     → 該当フィールドのみ既定値 + _WARN_AI_INVALID
+#   警告は重複して追加しない (同セクション内で複数 invalid でも 1 件のみ)。
+def _read_ai_section(data: dict, warnings: list[str]) -> AIConfig | None:
+    """🔵 data['ai'] を解釈し AIConfig | None を返す。警告は warnings へ追記。"""
+    if "ai" not in data:
+        return None
+    ai_raw = data.get("ai")
+    if not isinstance(ai_raw, dict):
+        warnings.append(_WARN_AI_INVALID)
+        return None
+
+    # 🔵 セクション内 invalid は 1 件のみ追加するためのローカル状態
+    invalid: bool = False
+
+    def _mark_invalid() -> None:
+        nonlocal invalid
+        invalid = True
+
+    # 🔵 provider: "local"|"cloud" 以外なら全体既定値 (provider 含めて再構成)。
+    provider_raw = ai_raw.get("provider", "local")
+    if provider_raw in ("local", "cloud"):
+        provider: str = provider_raw
+    else:
+        _mark_invalid()
+        provider = AIConfig().provider
+
+    # 🔵 local セクション: dict でなければ既定 dataclass にフォールバック
+    local_raw = ai_raw.get("local", {})
+    local: AILocalConfig
+    if not isinstance(local_raw, dict):
+        _mark_invalid()
+        local = AILocalConfig()
+    else:
+        defaults_local = AILocalConfig()
+        base_url_raw = local_raw.get("base_url", defaults_local.base_url)
+        model_raw = local_raw.get("model", defaults_local.model)
+        api_key_raw = local_raw.get("api_key", defaults_local.api_key)
+
+        # 🔵 各フィールドの str 厳格判定 (bool は str ではないので自動的に弾かれる)
+        if isinstance(base_url_raw, str):
+            base_url: str = base_url_raw
+        else:
+            _mark_invalid()
+            base_url = defaults_local.base_url
+        if isinstance(model_raw, str):
+            local_model: str = model_raw
+        else:
+            _mark_invalid()
+            local_model = defaults_local.model
+        if isinstance(api_key_raw, str):
+            api_key: str = api_key_raw
+        else:
+            _mark_invalid()
+            api_key = defaults_local.api_key
+
+        local = AILocalConfig(
+            base_url=base_url,
+            model=local_model,
+            api_key=api_key,
+        )
+
+    # 🔵 cloud セクション: dict でなければ既定 dataclass にフォールバック
+    cloud_raw = ai_raw.get("cloud", {})
+    cloud: AICloudConfig
+    if not isinstance(cloud_raw, dict):
+        _mark_invalid()
+        cloud = AICloudConfig()
+    else:
+        defaults_cloud = AICloudConfig()
+        cloud_model_raw = cloud_raw.get("model", defaults_cloud.model)
+        if isinstance(cloud_model_raw, str):
+            cloud_model: str = cloud_model_raw
+        else:
+            _mark_invalid()
+            cloud_model = defaults_cloud.model
+        cloud = AICloudConfig(model=cloud_model)
+
+    # 🔵 セクション内で 1 つでも invalid が立っていれば警告を 1 度だけ追加
+    if invalid:
+        warnings.append(_WARN_AI_INVALID)
+
+    return AIConfig(provider=provider, local=local, cloud=cloud)
 
 
 def load_config() -> tuple[AppConfig, list[str]]:
@@ -250,12 +379,16 @@ def load_config() -> tuple[AppConfig, list[str]]:
             warnings.append(_WARN_THEME_INVALID)
             theme = None
 
+    # 🔵 ai-local-llm タスク002: ai セクションを読み出し (キー欠落は None)
+    ai = _read_ai_section(data, warnings)
+
     cfg = AppConfig(
         version=CURRENT_VERSION,
         tree_width=clamped_tree,
         right_width=clamped_right,
         right_visible=right_visible,
         theme=theme,
+        ai=ai,
     )
     return cfg, warnings
 
@@ -284,6 +417,23 @@ def save_config(cfg: AppConfig) -> None:
     #   文字列 (空文字含む) のときのみトップレベルに `theme: <value>` を追加する。
     if cfg.theme is not None:
         payload["theme"] = cfg.theme
+    # 🔵 ai-local-llm タスク002: cfg.ai is None のときは "ai" キーを書かない。
+    #   ai が設定済みなら provider/local/cloud を構築する。
+    #   local.api_key が空文字なら api_key キーを省略 (PRD §5.2 の意図)。
+    if cfg.ai is not None:
+        local_dict: dict[str, object] = {
+            "base_url": cfg.ai.local.base_url,
+            "model": cfg.ai.local.model,
+        }
+        if cfg.ai.local.api_key != "":
+            local_dict["api_key"] = cfg.ai.local.api_key
+        payload["ai"] = {
+            "provider": cfg.ai.provider,
+            "local": local_dict,
+            "cloud": {
+                "model": cfg.ai.cloud.model,
+            },
+        }
     serialized = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
 
     # 🔵 同ディレクトリの tempfile に書いてから os.replace で atomic rename

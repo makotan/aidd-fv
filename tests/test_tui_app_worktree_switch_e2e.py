@@ -30,6 +30,8 @@ from aidd_fv.services.git_info import (
     Worktree,
 )
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_h")
+
 
 class _FakeGitInfo:
     """🔵 E2E 用 GitInfoService ダブル。実 git コマンドを呼ばずに

@@ -11,8 +11,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -20,33 +18,9 @@ from rich.style import Style as RichStyle
 from rich.text import Text
 
 from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
+from tests.conftest import make_git_repo, run_git
 
-
-# ---------------------------------------------------------------------------
-# git env helper (DRY 違反を許容: conftest._git_env は private)
-# ---------------------------------------------------------------------------
-
-
-def _git_env() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-
-
-def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        env=_git_env(),
-    )
+pytestmark = pytest.mark.xdist_group("textual_tui_app_d")
 
 
 # ---------------------------------------------------------------------------
@@ -57,23 +31,23 @@ def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
 @pytest.fixture
 def git_repo_full(tmp_path: Path) -> Path:
     """🔵 Intent: 全種類のステータス (clean / untracked / modified / staged /
-    deleted / renamed / sub-dir dirty) を含む git リポジトリを構築する。"""
-    repo = tmp_path
-    _run_git(["init", "-b", "main"], repo)
+    deleted / renamed / sub-dir dirty) を含む git リポジトリを構築する。
 
-    # 初期コミット対象ファイル群
-    (repo / "clean.txt").write_text("clean\n")
-    (repo / "modified.txt").write_text("orig\n")
-    (repo / "staged.txt").write_text("orig\n")
-    (repo / "deleted.txt").write_text("delete me\n")
-    (repo / "renamed-old.txt").write_text("rename me\n")
-    sub = repo / "sub"
-    sub.mkdir()
-    (sub / "clean.txt").write_text("sub clean\n")
-    (sub / "dirty.txt").write_text("sub orig\n")
-
-    _run_git(["add", "-A"], repo)
-    _run_git(["commit", "-m", "init"], repo)
+    🔵 init + initial commit は make_git_repo に集約 (subprocess 起動回数削減)。
+    その後の差分生成 (rm / mv / staging) はテスト固有なので _run_git を残す。
+    """
+    repo = make_git_repo(
+        tmp_path,
+        {
+            "clean.txt": "clean\n",
+            "modified.txt": "orig\n",
+            "staged.txt": "orig\n",
+            "deleted.txt": "delete me\n",
+            "renamed-old.txt": "rename me\n",
+            "sub/clean.txt": "sub clean\n",
+            "sub/dirty.txt": "sub orig\n",
+        },
+    )
 
     # 差分を生成
     # untracked
@@ -82,13 +56,13 @@ def git_repo_full(tmp_path: Path) -> Path:
     (repo / "modified.txt").write_text("changed\n")
     # staged (変更 + git add)
     (repo / "staged.txt").write_text("staged change\n")
-    _run_git(["add", "staged.txt"], repo)
+    run_git(repo, "add", "staged.txt")
     # deleted (git rm)
-    _run_git(["rm", "deleted.txt"], repo)
+    run_git(repo, "rm", "deleted.txt")
     # renamed (git mv)
-    _run_git(["mv", "renamed-old.txt", "renamed-new.txt"], repo)
+    run_git(repo, "mv", "renamed-old.txt", "renamed-new.txt")
     # sub/dirty.txt を modified に
-    (sub / "dirty.txt").write_text("sub changed\n")
+    (repo / "sub" / "dirty.txt").write_text("sub changed\n")
 
     return repo
 
@@ -96,31 +70,22 @@ def git_repo_full(tmp_path: Path) -> Path:
 @pytest.fixture
 def git_repo_with_conflict(tmp_path: Path) -> Path:
     """🔵 Intent: マージ衝突 (UU) を含む git リポジトリを構築する。"""
-    repo = tmp_path
-    _run_git(["init", "-b", "main"], repo)
+    repo = make_git_repo(tmp_path, {"conflict.txt": "base\n"})
     target = repo / "conflict.txt"
-    target.write_text("base\n")
-    _run_git(["add", "conflict.txt"], repo)
-    _run_git(["commit", "-m", "base"], repo)
 
     # branch a
-    _run_git(["checkout", "-b", "feature-a"], repo)
+    run_git(repo, "checkout", "-b", "feature-a")
     target.write_text("a-side\n")
-    _run_git(["commit", "-am", "a"], repo)
+    run_git(repo, "commit", "-am", "a")
 
     # branch b from main
-    _run_git(["checkout", "main"], repo)
-    _run_git(["checkout", "-b", "feature-b"], repo)
+    run_git(repo, "checkout", "main")
+    run_git(repo, "checkout", "-b", "feature-b")
     target.write_text("b-side\n")
-    _run_git(["commit", "-am", "b"], repo)
+    run_git(repo, "commit", "-am", "b")
 
     # マージで衝突発生 (戻り値 != 0 でも例外を出さない)
-    subprocess.run(
-        ["git", "merge", "feature-a"],
-        cwd=repo,
-        capture_output=True,
-        env=_git_env(),
-    )
+    run_git(repo, "merge", "feature-a", check=False)
     return repo
 
 

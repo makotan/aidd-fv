@@ -19,6 +19,7 @@ from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
 from aidd_fv.services.ai_agent import (
     AICallError,
+    AIErrorInfo,
     ChatTurn,
     FileContext,
 )
@@ -37,12 +38,18 @@ class FakeAgent:
         response: str = "fake-response",
         sleep_seconds: float = 0.0,
         raise_error: bool = False,
+        last_error: AIErrorInfo | None = None,
     ) -> None:
         self._response = response
         self._sleep_seconds = sleep_seconds
         self._raise_error = raise_error
         self._history: list[ChatTurn] = []
         self.chat_calls: list[dict[str, Any]] = []
+        self._last_error = last_error
+
+    @property
+    def last_error(self) -> AIErrorInfo | None:
+        return self._last_error
 
     @property
     def model(self) -> str:
@@ -278,3 +285,182 @@ async def test_submit_with_context_noop_when_agent_none(tmp_path: Path) -> None:
         # AI disabled 行のみで他のエントリがないこと
         lines = _log_lines(panel)
         assert all("> x" not in line for line in lines)
+
+
+# ---------------------------------------------------------------------------
+# last_error mount-time rendering (TASK-009)
+
+
+async def test_on_mount_no_last_error_does_not_render_extra_line(
+    tmp_path: Path,
+) -> None:
+    """🔵 agent.last_error is None のとき、起動時に追加メッセージは出ない."""
+    agent = FakeAgent(last_error=None)
+    app = TuiApp(root_path=tmp_path, agent=agent, show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        lines = _log_lines(panel)
+        # AI disabled も last error も出ない
+        assert all("AI disabled" not in line for line in lines)
+        assert all("last error" not in line for line in lines)
+
+
+async def test_on_mount_with_last_error_renders_short_summary(
+    tmp_path: Path,
+) -> None:
+    """🔵 agent.last_error がある時、`last error: <message> (<timestamp>)` が
+    1 行表示される."""
+    err = AIErrorInfo(message="boom", timestamp="2026-04-27T00:00:00+00:00")
+    agent = FakeAgent(last_error=err)
+    app = TuiApp(root_path=tmp_path, agent=agent, show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        lines = _log_lines(panel)
+        matched = [
+            line
+            for line in lines
+            if "last error" in line
+            and "boom" in line
+            and "2026-04-27T00:00:00+00:00" in line
+        ]
+        assert len(matched) == 1
+
+
+# ---------------------------------------------------------------------------
+# set_agent (PRD F4 / §5.3) — 動的差し替え
+
+
+async def test_set_agent_none_disables_input_and_appends_reload_line(
+    tmp_path: Path,
+) -> None:
+    """🔵 set_agent(None) で Input が disabled、placeholder が AI disabled 用、
+    RichLog 末尾に "AI agent reloaded" が追記される."""
+    agent = FakeAgent()
+    app = TuiApp(root_path=tmp_path, agent=agent, show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        panel.set_agent(None)
+        await pilot.pause()
+        inp = panel.query_one("#ai-input", Input)
+        assert inp.disabled is True
+        assert inp.placeholder == "AI disabled - set ANTHROPIC_API_KEY etc."
+        lines = _log_lines(panel)
+        assert any("AI agent reloaded" in line for line in lines)
+        # 末尾行に含まれていること
+        assert "AI agent reloaded" in lines[-1]
+
+
+async def test_set_agent_actual_enables_input_and_appends_reload_line(
+    tmp_path: Path,
+) -> None:
+    """🔵 set_agent(<実体>) で Input が enabled、placeholder が "Ask the AI..."、
+    RichLog に "AI agent reloaded" が追記される."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        new_agent = FakeAgent()
+        panel.set_agent(new_agent)
+        await pilot.pause()
+        inp = panel.query_one("#ai-input", Input)
+        assert inp.disabled is False
+        assert inp.placeholder == "Ask the AI..."
+        lines = _log_lines(panel)
+        assert any("AI agent reloaded" in line for line in lines)
+        assert panel._agent is new_agent
+
+
+async def test_set_agent_toggle_updates_input_state(tmp_path: Path) -> None:
+    """🔵 None → 実体 の連続切替で Input 状態と placeholder が正しく更新される."""
+    app = TuiApp(root_path=tmp_path, agent=FakeAgent(), show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        panel.set_agent(None)
+        await pilot.pause()
+        inp = panel.query_one("#ai-input", Input)
+        assert inp.disabled is True
+        assert inp.placeholder == "AI disabled - set ANTHROPIC_API_KEY etc."
+        new_agent = FakeAgent()
+        panel.set_agent(new_agent)
+        await pilot.pause()
+        inp = panel.query_one("#ai-input", Input)
+        assert inp.disabled is False
+        assert inp.placeholder == "Ask the AI..."
+        assert panel._agent is new_agent
+
+
+async def test_set_agent_updates_internal_agent_reference(tmp_path: Path) -> None:
+    """🔵 set_agent 後、後続の submit が新しい agent を参照する."""
+    old_agent = FakeAgent(response="old")
+    app = TuiApp(root_path=tmp_path, agent=old_agent, show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        new_agent = FakeAgent(response="new")
+        panel.set_agent(new_agent)
+        await pilot.pause()
+        inp = panel.query_one("#ai-input", Input)
+        inp.focus()
+        await pilot.pause()
+        inp.value = "ping"
+        await pilot.press("enter")
+        await _wait_for(pilot, lambda: len(new_agent.chat_calls) >= 1)
+        assert len(new_agent.chat_calls) == 1
+        assert old_agent.chat_calls == []
+
+
+async def test_set_agent_same_agent_twice_does_not_crash(tmp_path: Path) -> None:
+    """🔵 同じ agent を 2 回 set_agent してもクラッシュせず、
+    RichLog に reload 行が 2 行追記される."""
+    agent = FakeAgent()
+    app = TuiApp(root_path=tmp_path, agent=agent, show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        panel.set_agent(agent)
+        panel.set_agent(agent)
+        await pilot.pause()
+        lines = _log_lines(panel)
+        reload_lines = [line for line in lines if "AI agent reloaded" in line]
+        assert len(reload_lines) == 2
+
+
+async def test_on_mount_with_last_error_does_not_raise_for_minimal_agent(
+    tmp_path: Path,
+) -> None:
+    """🔵 last_error property のみ実装した最小モックでも例外を起こさない."""
+
+    class MinimalAgent:
+        @property
+        def model(self) -> str:
+            return "min/agent"
+
+        @property
+        def history(self) -> list[ChatTurn]:
+            return []
+
+        @property
+        def last_error(self) -> AIErrorInfo | None:
+            return AIErrorInfo(message="m", timestamp="t")
+
+        def chat(
+            self,
+            message: str,
+            *,
+            file_context: FileContext | None = None,
+            diff_context: str | None = None,
+        ) -> str:
+            return ""
+
+    app = TuiApp(root_path=tmp_path, agent=MinimalAgent(), show_hidden=False)
+    async with app.run_test() as pilot:
+        panel = pilot.app.query_one(AIChatPanel)
+        await pilot.pause()
+        lines = _log_lines(panel)
+        assert any(
+            "last error" in line and "m" in line and "t" in line for line in lines
+        )

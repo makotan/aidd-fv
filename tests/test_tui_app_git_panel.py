@@ -11,61 +11,27 @@ linked worktree シナリオ・非 git シナリオ・Ctrl+G regression も併�
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
+import pytest
 from rich.text import Text
 from textual.widgets import OptionList, Select, Static, TextArea
 
 from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
+from tests.conftest import add_worktree, make_git_repo
 
-
-def _git_env() -> dict[str, str]:
-    """🔵 conftest._git_env と同じ。テスト独立化のため再定義する。"""
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
+pytestmark = pytest.mark.xdist_group("textual_tui_app_c")
 
 
 def _make_repo_with_changes(tmp_path: Path) -> Path:
     """🔵 git init → 1 ファイル commit → modify + untracked を追加した状態を作る。"""
-    env = _git_env()
-    subprocess.run(
-        ["git", "init", "-b", "main"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
-    a = tmp_path / "a.txt"
-    a.write_text("hello\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "add", "a.txt"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
-    subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "commit", "-m", "initial"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    repo = make_git_repo(tmp_path, {"a.txt": "hello\n"})
     # modify a.txt + add untracked b.txt
-    a.write_text("hello\nworld\n", encoding="utf-8")
-    (tmp_path / "b.txt").write_text("untracked\n", encoding="utf-8")
-    return tmp_path
+    (repo / "a.txt").write_text("hello\nworld\n", encoding="utf-8")
+    (repo / "b.txt").write_text("untracked\n", encoding="utf-8")
+    return repo
 
 
 def _renderable_text(panel: GitInfoPanel) -> str:
@@ -147,33 +113,10 @@ async def test_linked_worktree_header_shows_palm_icon(tmp_path: Path) -> None:
     """🔵 FR-04: linked worktree のヘッダは 🌴 + branch を表示する。"""
     repo = tmp_path / "main"
     repo.mkdir()
-    env = _git_env()
-    subprocess.run(
-        ["git", "init", "-b", "main"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
-    (repo / "a.txt").write_text("hello\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "add", "a.txt"], cwd=repo, check=True, capture_output=True, env=env
-    )
-    subprocess.run(
-        ["git", "-c", "commit.gpgsign=false", "commit", "-m", "initial"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    make_git_repo(repo, {"a.txt": "hello\n"})
+    # 🔵 worktree add は conftest の add_worktree ヘルパに集約。
     linked = tmp_path / "linked"
-    subprocess.run(
-        ["git", "worktree", "add", "-b", "feature", str(linked)],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    add_worktree(repo, "feature", linked)
 
     app = TuiApp(root_path=linked, agent=None, show_hidden=False, fio=None, git=None)
     async with app.run_test() as pilot:

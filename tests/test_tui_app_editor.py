@@ -16,9 +16,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+import pytest
+
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.services.file_io import EditorLaunchError, FileContent
+
+pytestmark = pytest.mark.xdist_group("textual_tui_app_g")
 
 
 class FakeFileIO:

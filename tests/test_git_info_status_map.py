@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -15,18 +13,7 @@ from unittest.mock import patch
 import pytest
 
 from aidd_fv.services.git_info import get_status_map
-
-
-def _git_env() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
+from tests.conftest import run_git
 
 
 def _abs(repo: Path, rel: str) -> Path:
@@ -47,59 +34,31 @@ def test_modified_unstaged(git_repo: Path) -> None:
 
 
 def test_staged_modification(git_repo: Path) -> None:
-    env = _git_env()
     (git_repo / "file.txt").write_text("changed\n")
-    subprocess.run(
-        ["git", "add", "file.txt"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    run_git(git_repo, "add", "file.txt")
     result = get_status_map(git_repo)
     assert result[_abs(git_repo, "file.txt")] == "staged"
 
 
 def test_mm_priority_staged(git_repo: Path) -> None:
     # 🔵 FR-05: MM は staged > modified の優先で staged になる。
-    env = _git_env()
     (git_repo / "file.txt").write_text("changed-once\n")
-    subprocess.run(
-        ["git", "add", "file.txt"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    run_git(git_repo, "add", "file.txt")
     (git_repo / "file.txt").write_text("changed-twice\n")
     result = get_status_map(git_repo)
     assert result[_abs(git_repo, "file.txt")] == "staged"
 
 
 def test_added_file_is_staged(git_repo: Path) -> None:
-    env = _git_env()
     (git_repo / "added.txt").write_text("a\n")
-    subprocess.run(
-        ["git", "add", "added.txt"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    run_git(git_repo, "add", "added.txt")
     result = get_status_map(git_repo)
     assert result[_abs(git_repo, "added.txt")] == "staged"
 
 
 def test_added_then_modified_is_staged(git_repo: Path) -> None:
-    env = _git_env()
     (git_repo / "added.txt").write_text("a\n")
-    subprocess.run(
-        ["git", "add", "added.txt"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    run_git(git_repo, "add", "added.txt")
     # AM のために worktree を改変。
     (git_repo / "added.txt").write_text("a-modified\n")
     result = get_status_map(git_repo)
@@ -113,27 +72,13 @@ def test_deleted_unstaged(git_repo: Path) -> None:
 
 
 def test_deleted_staged(git_repo: Path) -> None:
-    env = _git_env()
-    subprocess.run(
-        ["git", "rm", "file.txt"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    run_git(git_repo, "rm", "file.txt")
     result = get_status_map(git_repo)
     assert result[_abs(git_repo, "file.txt")] == "deleted"
 
 
 def test_renamed_only_new_side(git_repo: Path) -> None:
-    env = _git_env()
-    subprocess.run(
-        ["git", "mv", "file.txt", "renamed.txt"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    run_git(git_repo, "mv", "file.txt", "renamed.txt")
     result = get_status_map(git_repo)
     assert result.get(_abs(git_repo, "renamed.txt")) == "renamed"
     # orig 側は無視されること。

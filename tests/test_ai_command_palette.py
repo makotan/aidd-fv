@@ -21,6 +21,7 @@ from aidd_fv.commands.widgets.ai_command_palette import (
     AICommandPalette,
 )
 from aidd_fv.services.ai_agent import (
+    AIErrorInfo,
     ChatTurn,
     FileContext,
 )
@@ -50,6 +51,11 @@ class FakeAgent:
     @property
     def history(self) -> list[ChatTurn]:
         return self._history
+
+    # 🔵 TASK-009: AIChatPanel.on_mount が agent.last_error を参照するため追加。
+    @property
+    def last_error(self) -> AIErrorInfo | None:
+        return None
 
     def chat(
         self,

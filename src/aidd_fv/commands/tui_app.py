@@ -48,9 +48,10 @@ from aidd_fv.commands.widgets.help_screen import (
     _resolve_current_pane,
 )
 from aidd_fv.commands.widgets.splitter import Splitter
-from aidd_fv.services.ai_agent import AIAgent, FileContext
+from aidd_fv.services.ai_agent import AIAgent, FileContext, create_ai_agent
 from aidd_fv.services.config import (
     MIN_VIEW_WIDTH,
+    AIConfig,
     AppConfig,
     clamp_widths,
     compute_initial_widths,
@@ -92,6 +93,11 @@ class TuiApp(App[None]):
         *,
         fio: FileIOService | None = None,
         git: GitInfoService | None = None,
+        # 🔵 Intent: タスク008 — HelpScreen の AI タブで Provider/Model/Base URL/
+        # Config パスを表示するため、TuiApp 経由で受け取る。デフォルト None で
+        # 既存呼び出し (テスト群) を破壊しない。
+        ai_config: AIConfig | None = None,
+        config_path: Path | None = None,
     ) -> None:
         super().__init__()
         self.root_path = root_path
@@ -102,6 +108,9 @@ class TuiApp(App[None]):
         self._git: GitInfoService = git if git is not None else _DefaultGitInfo()
         self._save_timer: Timer | None = None
         self._pending_config: AppConfig | None = None
+        # 🔵 Intent: タスク008 — HelpScreen への伝搬用に保持する。
+        self._ai_config = ai_config
+        self._config_path = config_path
         # 🔵 タスク003: 右ペイントグル状態管理。
         self._last_right_width: int | None = None
         self._right_visible: bool = True
@@ -335,7 +344,39 @@ class TuiApp(App[None]):
         # 🔵 PRD F-01: `?` で HelpScreen を push。
         # Modal push でフォーカスが奪われるため current pane を先に解決して渡す。
         current = _resolve_current_pane(self)
-        self.push_screen(HelpScreen(current_pane=current))
+        # 🔵 Intent: タスク008 — AI タブ描画用に agent / ai_config / config_path
+        # を HelpScreen に伝搬する。すべて None でも HelpScreen 側で安全に動作。
+        # 🔵 Intent: タスク003 (ai-settings-edit-ui) — Save 経路で
+        # dataclasses.replace(app_config, ai=...) のベースに使うため、
+        # 現在ロード済みの AppConfig (_loaded_cfg) も伝搬する。
+        self.push_screen(
+            HelpScreen(
+                current_pane=current,
+                agent=self._agent,
+                ai_config=self._ai_config,
+                config_path=self._config_path,
+                app_config=self._loaded_cfg,
+            )
+        )
+
+    def replace_ai_agent(self) -> None:
+        """🔵 ai-settings-edit-ui task 003 / PRD F4 / F5 / §5.3.
+
+        Save 後の動的 agent 差し替え経路。`self._ai_config` から
+        `create_ai_agent(enabled=True)` で再生成し、`self._agent` と
+        `AIChatPanel._agent` を差し替える。CLI override は適用しない
+        (PRD F5: CLI override は初期 agent 生成にのみ適用)。
+
+        - 再生成結果が None (cloud 経路で env キー無し等) の場合は
+          AIChatPanel.set_agent(None) を呼んで disabled モードに遷移する。
+        - AIChatPanel が未マウント (`_try_query` が None) の場合は
+          self._agent のみ差し替えてスキップする。
+        - メインスレッドから呼ぶこと (set_agent の前提)。
+        """
+        new_agent = create_ai_agent(self._ai_config, enabled=True)
+        self._agent = new_agent
+        if (chat := self._try_query(AIChatPanel)) is not None:
+            chat.set_agent(new_agent)
 
     def action_ai_palette(self) -> None:
         # 🔵 FR-109: Ctrl+A で AICommandPalette。AI 無効なら bell。

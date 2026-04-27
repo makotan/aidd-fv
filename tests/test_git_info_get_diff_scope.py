@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -13,29 +12,11 @@ from aidd_fv.services.git_info import (
     NotAGitRepoError,
     get_diff,
 )
-
-
-def _git_env() -> dict[str, str]:
-    # 🔵 Intent: グローバル設定の影響を排除して再現性を担保する。
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
+from tests.conftest import run_git
 
 
 def _stage(repo: Path, *paths: str) -> None:
-    subprocess.run(
-        ["git", "add", *paths],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        env=_git_env(),
-    )
+    run_git(repo, "add", *paths)
 
 
 def test_get_diff_default_scope_is_unstaged(git_repo: Path) -> None:

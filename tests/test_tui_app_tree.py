@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from textual.widgets import DirectoryTree
 
 from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
+
+pytestmark = pytest.mark.xdist_group("textual_tui_app_d")
 
 
 async def test_tui_app_has_directory_tree(tmp_path: Path) -> None:

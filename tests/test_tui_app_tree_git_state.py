@@ -10,6 +10,8 @@ import pytest
 from aidd_fv.commands.tui_app import _ExplorerTree
 from aidd_fv.commands.widgets import explorer_tree as explorer_tree_module
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_d")
+
 
 # 🔵 Intent: refresh_git_status の単体検証では Textual の App コンテキストが
 # 不要となるよう、refresh() をクラス属性レベルで Mock 化する。

@@ -24,6 +24,8 @@ from aidd_fv.commands.tui_app import (
 )
 from aidd_fv.services.git_info import StatusCode
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_d")
+
 
 def _spans_contain_style(text: object, expected: Style) -> bool:
     # 🔵 Intent: Text.stylize は spans に Span(start, end, style) を追加する。

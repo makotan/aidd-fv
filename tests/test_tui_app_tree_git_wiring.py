@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -16,52 +14,20 @@ import pytest
 from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
+from tests.conftest import make_git_repo
 
-
-def _git_env() -> dict[str, str]:
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
+pytestmark = pytest.mark.xdist_group("textual_tui_app_d")
 
 
 @pytest.fixture
 def dirty_git_repo(tmp_path: Path) -> Path:
     """🔵 Intent: tracked + modified ファイルを持つ git リポを構築する。"""
-    env = _git_env()
-    subprocess.run(
-        ["git", "init", "-b", "main"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
-    target = tmp_path / "tracked.txt"
-    target.write_text("initial\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "add", "tracked.txt"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
-    subprocess.run(
-        ["git", "commit", "-m", "init"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    repo = make_git_repo(tmp_path, {"tracked.txt": "initial\n"})
     # 🔵 modified にする
-    target.write_text("changed\n", encoding="utf-8")
+    (repo / "tracked.txt").write_text("changed\n", encoding="utf-8")
     # 🔵 untracked も追加して status_map が確実に非空になるようにする
-    (tmp_path / "untracked.txt").write_text("new\n", encoding="utf-8")
-    return tmp_path
+    (repo / "untracked.txt").write_text("new\n", encoding="utf-8")
+    return repo
 
 
 async def test_on_mount_populates_status_map_in_real_git_repo(

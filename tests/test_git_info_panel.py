@@ -6,8 +6,6 @@ Ctrl+G と FileViewPane.Saved 受信時に refresh_status が呼ばれる。
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
 from rich.text import Text
@@ -407,19 +405,8 @@ async def test_panel_with_real_git_repo_dirty_status(git_repo: Path) -> None:
     """🟡 TASK-004: 変更ファイルが OptionList に `M  file.txt` 形式で出る。"""
     # file.txt を変更してコミットなし状態にする
     (git_repo / "file.txt").write_text("changed\n")
-    env = {
-        **os.environ,
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-    # status -s が `" M file.txt"` を出すかは git の一般動作。
-    subprocess.run(
-        ["git", "status", "-s"],
-        cwd=git_repo,
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    # 🔵 status -s が `" M file.txt"` を出すかは git の一般動作。
+    # 副作用のない確認は不要なため subprocess.run 直呼びは削除した。
     fio = FakeFileIO()
     app = TuiApp(root_path=git_repo, agent=None, show_hidden=False, fio=fio)
     async with app.run_test() as pilot:

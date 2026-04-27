@@ -130,3 +130,14 @@ HelpScreen .help-notes-heading {
 HelpScreen .help-note {
     height: 1;
 }
+
+/* 🔵 ai-local-llm task 006: AI タブ用見出し / 赤字エラー行 */
+HelpScreen .help-ai-heading {
+    margin: 1 0 0 0;
+    color: $accent;
+    text-style: bold;
+}
+
+HelpScreen .help-ai-error {
+    color: $error;
+}

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import statistics
 import time
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -22,6 +22,9 @@ from aidd_fv.services.config import (
     MIN_RIGHT_WIDTH,
     MIN_TREE_WIDTH,
     MIN_VIEW_WIDTH,
+    AICloudConfig,
+    AIConfig,
+    AILocalConfig,
     AppConfig,
     clamp_widths,
     compute_initial_widths,
@@ -205,6 +208,68 @@ def test_app_config_theme_is_frozen() -> None:
 def test_default_config_theme_is_none() -> None:
     """🔵 _DEFAULT_CONFIG.theme is None (Textual 既定にフォールバック)。"""
     assert _DEFAULT_CONFIG.theme is None
+
+
+# ---------------------------------------------------------------------------
+# AIConfig dataclass - タスク001 (ai-local-llm)
+# ---------------------------------------------------------------------------
+
+
+def test_ai_local_config_defaults() -> None:
+    """🔵 AILocalConfig の各フィールドが PRD §5.2 既定値に一致する。"""
+    cfg = AILocalConfig()
+    assert cfg.base_url == "http://localhost:1234/v1"
+    assert cfg.model == "lmstudio-community/Llama-3.2-3B-Instruct"
+    assert cfg.api_key == ""
+
+
+def test_ai_cloud_config_defaults() -> None:
+    """🔵 AICloudConfig の model が既存 DEFAULT_MODEL と一致する。"""
+    cfg = AICloudConfig()
+    assert cfg.model == "anthropic/claude-sonnet-4"
+
+
+def test_ai_config_defaults() -> None:
+    """🔵 AIConfig() の provider == "local"、local/cloud は既定 dataclass。"""
+    cfg = AIConfig()
+    assert cfg.provider == "local"
+    assert cfg.local == AILocalConfig()
+    assert cfg.cloud == AICloudConfig()
+
+
+def test_app_config_default_ai_is_none() -> None:
+    """🔵 AppConfig は ai 引数なしで生成可能 (既存互換)、ai is None。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None)
+    assert cfg.ai is None
+
+
+def test_app_config_replace_with_ai() -> None:
+    """🔵 dataclasses.replace で ai を後付け設定可能 (frozen 性確認)。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None)
+    new_cfg = replace(cfg, ai=AIConfig())
+    assert new_cfg.ai == AIConfig()
+    # 元のインスタンスは不変
+    assert cfg.ai is None
+
+
+def test_ai_local_config_empty_api_key_allowed() -> None:
+    """🔵 AILocalConfig(api_key="") が空文字を許容する (バリデーションエラーなし)。"""
+    cfg = AILocalConfig(api_key="")
+    assert cfg.api_key == ""
+
+
+def test_ai_local_config_is_frozen() -> None:
+    """🔵 AILocalConfig は frozen dataclass である。"""
+    cfg = AILocalConfig()
+    with pytest.raises(FrozenInstanceError):
+        cfg.api_key = "x"  # type: ignore[misc]
+
+
+def test_ai_config_is_frozen() -> None:
+    """🔵 AIConfig は frozen dataclass である。"""
+    cfg = AIConfig()
+    with pytest.raises(FrozenInstanceError):
+        cfg.provider = "cloud"  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------------------

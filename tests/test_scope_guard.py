@@ -50,3 +50,11 @@ def test_save_trajectories_false() -> None:
     body = (SRC_ROOT / "services" / "ai_agent.py").read_text(encoding="utf-8")
     assert "FORCED_SAVE_TRAJECTORIES" in body
     assert "= False" in body
+
+
+def test_quiet_mode_forced_true() -> None:
+    # 🔵 Intent: hermes-agent の初期化 print 出力が TUI を汚染するため、
+    # quiet_mode=True が常に渡される構造を静的に保証する。
+    body = (SRC_ROOT / "services" / "ai_agent.py").read_text(encoding="utf-8")
+    assert "FORCED_QUIET_MODE: bool = True" in body
+    assert "quiet_mode=FORCED_QUIET_MODE" in body

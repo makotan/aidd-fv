@@ -12,8 +12,6 @@ Pilot ベースで TuiApp を起動し、FileViewPane.load_file / save を直接
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +20,9 @@ import pytest
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.annotated_text_area import AnnotatedTextArea
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
+from tests.conftest import make_git_repo
+
+pytestmark = pytest.mark.xdist_group("textual_pilot_f")
 
 
 def _tree_sitter_language_usable(lang_name: str) -> bool:
@@ -51,29 +52,6 @@ def _tree_sitter_language_usable(lang_name: str) -> bool:
     return True
 
 
-def _git_env() -> dict[str, str]:
-    """🔵 グローバル / システム設定の影響を排除し、author/committer を固定する."""
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-
-
-def _run_git(cwd: Path, args: list[str]) -> None:
-    subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        env=_git_env(),
-    )
-
-
 @pytest.fixture
 def isolated_xdg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """🔵 XDG_CONFIG_HOME を tmp_path/xdg に隔離し、config.yaml の影響を排除."""
@@ -90,14 +68,10 @@ def git_repo_with_modified_file(tmp_path: Path) -> Path:
     .txt にしているのは tree-sitter の wheel ABI 不一致による Parser 例外を
     避けるため (本テストは syntax highlight ではなく diff マーカーが対象)。
     """
-    _run_git(tmp_path, ["init", "-b", "main"])
-    target = tmp_path / "sample.txt"
-    target.write_text("alpha\nbravo\n", encoding="utf-8")
-    _run_git(tmp_path, ["add", "sample.txt"])
-    _run_git(tmp_path, ["commit", "-m", "init"])
+    repo = make_git_repo(tmp_path, {"sample.txt": "alpha\nbravo\n"})
     # 🔵 末尾に 1 行追加 (unstaged) → 行 3 が "added" として検出される想定。
-    target.write_text("alpha\nbravo\ncharlie\n", encoding="utf-8")
-    return tmp_path
+    (repo / "sample.txt").write_text("alpha\nbravo\ncharlie\n", encoding="utf-8")
+    return repo
 
 
 async def test_typescript_file_gets_syntax_highlight(

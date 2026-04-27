@@ -15,6 +15,8 @@ from textual.widgets import Button, Input
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_e")
+
 
 def _write_config(xdg_root: Path, payload: dict) -> Path:
     """🔵 XDG_CONFIG_HOME 配下に aidd-fv/config.yaml を書く."""

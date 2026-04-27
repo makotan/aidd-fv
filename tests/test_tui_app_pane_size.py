@@ -26,6 +26,8 @@ from aidd_fv.services.config import (
     compute_initial_widths,
 )
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_e")
+
 
 def _write_config(xdg_root: Path, payload: dict) -> Path:
     """🔵 XDG_CONFIG_HOME 配下に aidd-fv/config.yaml を書く."""

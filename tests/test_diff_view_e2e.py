@@ -12,8 +12,6 @@ NFR-009 (狭幅 fallback) は ``DiffView.NARROW_THRESHOLD`` を monkeypatch し�
 
 from __future__ import annotations
 
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,28 +23,7 @@ from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.diff_view import DiffView
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 
-
-def _git_env() -> dict[str, str]:
-    """🔵 グローバル / システム設定の影響を排除し、author/committer を固定する."""
-    return {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "test",
-        "GIT_AUTHOR_EMAIL": "test@example.com",
-        "GIT_COMMITTER_NAME": "test",
-        "GIT_COMMITTER_EMAIL": "test@example.com",
-        "GIT_CONFIG_GLOBAL": "/dev/null",
-        "GIT_CONFIG_SYSTEM": "/dev/null",
-    }
-
-
-def _run_git(cwd: Path, args: list[str]) -> None:
-    subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        env=_git_env(),
-    )
+pytestmark = pytest.mark.xdist_group("textual_pilot_f")
 
 
 @pytest.fixture

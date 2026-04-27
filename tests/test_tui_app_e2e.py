@@ -23,6 +23,8 @@ from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
 from tests.conftest import FakeAIAgent
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_a")
+
 
 async def _wait_for(
     pilot: Any, predicate: Any, timeout: float = 5.0, interval: float = 0.05

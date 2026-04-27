@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.13, pytest-9.0.3, pluggy-1.6.0 -- /Users/makotan/projects/ai/agent-tsumiki/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/makotan/projects/ai/agent-tsumiki
+configfile: pyproject.toml
+plugins: cov-7.1.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 5 items
+
+tests/test_tui_app_git_panel.py::test_file_chosen_updates_current_path_and_reveals_tree PASSED [ 20%]
+tests/test_tui_app_git_panel.py::test_linked_worktree_header_shows_palm_icon PASSED [ 40%]
+tests/test_tui_app_git_panel.py::test_non_git_directory_shows_only_header PASSED [ 60%]
+tests/test_tui_app_git_panel.py::test_ctrl_g_rebuilds_panel PASSED       [ 80%]
+tests/test_tui_app_git_panel.py::test_watch_current_path_skips_directory PASSED [100%]
+
+============================== 5 passed in 2.50s ===============================

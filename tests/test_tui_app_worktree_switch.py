@@ -24,6 +24,8 @@ from aidd_fv.commands.widgets.worktree_switch_confirm import (
     WorktreeSwitchConfirmDialog,
 )
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_g")
+
 
 async def test_apply_worktree_switch_updates_root_path(tmp_path: Path) -> None:
     """🔵 _apply_worktree_switch 後 app.root_path が new_path に切り替わる。"""

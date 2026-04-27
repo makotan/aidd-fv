@@ -25,6 +25,8 @@ from textual.widgets import TextArea
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 
+pytestmark = pytest.mark.xdist_group("textual_tui_app_b")
+
 
 async def test_file_load_smoke_under_500ms(tmp_git_repo: Path) -> None:
     """🔵 100KB ファイルの load_file が 500ms 以内で完了する (リグレッションガード).

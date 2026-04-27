@@ -11,10 +11,21 @@ from typing import Any
 
 from textual.binding import Binding
 from textual.containers import VerticalScroll
-from textual.widgets import Label, Static, TabbedContent
+from textual.widgets import (
+    Button,
+    Checkbox,
+    Input,
+    Label,
+    RadioSet,
+    Static,
+    TabbedContent,
+    TabPane,
+)
 
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.help_screen import (
+    AI_FORM_HINT,
+    AI_FORM_STATUS_INITIAL,
     HIDDEN_BADGE,
     PANE_IDS,
     HelpScreen,
@@ -23,6 +34,8 @@ from aidd_fv.commands.widgets.help_screen import (
     _resolve_current_pane,
     _to_row,
 )
+from aidd_fv.services.ai_agent import AIErrorInfo, ChatTurn, FileContext
+from aidd_fv.services.config import AIConfig, AICloudConfig, AILocalConfig, AppConfig
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +425,399 @@ async def test_help_screen_shows_worktree_switch_note(tmp_path: Path) -> None:
         assert "切替" in joined or "切り替" in joined
 
 
+# ---------------------------------------------------------------------------
+# AI タブ統合テスト (task 006)
+
+
+class FakeAIAgent:
+    """🔵 Intent: AIAgent Protocol を満たす最小限のフェイク。"""
+
+    def __init__(
+        self,
+        provider: str = "local",
+        model: str = "lmstudio-community/Llama-3.2-3B-Instruct",
+        base_url: str | None = "http://localhost:1234/v1",
+        last_error: AIErrorInfo | None = None,
+    ) -> None:
+        self._provider = provider
+        self._model = model
+        self._base_url = base_url
+        self._last_error = last_error
+        self._history: list[ChatTurn] = []
+
+    def chat(
+        self,
+        message: str,
+        *,
+        file_context: FileContext | None = None,
+        diff_context: str | None = None,
+    ) -> str:
+        return ""
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def history(self) -> list[ChatTurn]:
+        return self._history
+
+    @property
+    def provider(self) -> str:
+        return self._provider
+
+    @property
+    def base_url(self) -> str | None:
+        return self._base_url
+
+    @property
+    def last_error(self) -> AIErrorInfo | None:
+        return self._last_error
+
+
+async def _push_help_screen(
+    app: TuiApp,
+    pilot: Any,
+    **kwargs: Any,
+) -> HelpScreen:
+    """🔵 Intent: 任意の引数で HelpScreen を push してマウント完了まで待つ。"""
+    screen = HelpScreen(**kwargs)
+    await app.push_screen(screen)
+    await pilot.pause()
+    return screen
+
+
+def _ai_body_texts(screen: HelpScreen) -> list[str]:
+    """🔵 Intent: AI タブ body 内の Static/Label テキストを順序保持で抽出。"""
+    body = screen.query_one("#help-ai-body", VerticalScroll)
+    texts: list[str] = []
+    for w in body.query(Static):
+        # Static は Label の親クラスなので両方拾える
+        texts.append(str(w.render()))
+    return texts
+
+
+async def test_help_screen_default_args_compat(tmp_path: Path) -> None:
+    """🔵 既存 `HelpScreen()` 呼び出しがキーワード引数追加後も動くこと。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("question_mark")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, HelpScreen)
+        # 既存 Shortcuts タブと新規 AI タブの両方が存在する
+        assert screen.query_one("#help-tab-shortcuts", TabPane) is not None
+        assert screen.query_one("#help-tab-ai", TabPane) is not None
+        assert screen.query_one("#help-ai-body", VerticalScroll) is not None
+
+
+async def test_ai_tab_with_no_agent_shows_form_with_config_values(
+    tmp_path: Path,
+) -> None:
+    """🔵 task 005: ai_config の値が各 Input/RadioSet/Checkbox に反映される。"""
+    app = _make_app(tmp_path)
+    ai_config = AIConfig(
+        provider="local",
+        local=AILocalConfig(
+            base_url="http://localhost:1234/v1",
+            model="my-local-model",
+            api_key="",
+        ),
+        cloud=AICloudConfig(model="anthropic/claude-sonnet-4"),
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=ai_config)
+        # Input 群に値が入る
+        base_url = screen.query_one("#ai-form-local-base-url", Input)
+        model_in = screen.query_one("#ai-form-local-model", Input)
+        api_key_in = screen.query_one("#ai-form-local-api-key", Input)
+        assert base_url.value == "http://localhost:1234/v1"
+        assert model_in.value == "my-local-model"
+        assert api_key_in.value == ""
+        # API Key Input は password=True
+        assert api_key_in.password is True
+        # Checkbox 初期 OFF
+        save_cb = screen.query_one("#ai-form-save-api-key", Checkbox)
+        assert save_cb.value is False
+
+
+async def test_ai_tab_local_provider_radio_selected(tmp_path: Path) -> None:
+    """🔵 task 005: ai_config.provider='local' のとき RadioSet で local 選択。"""
+    app = _make_app(tmp_path)
+    ai_config = AIConfig(provider="local")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=ai_config)
+        radio = screen.query_one("#ai-form-provider", RadioSet)
+        pressed = radio.pressed_button
+        assert pressed is not None
+        assert pressed.id == "ai-form-radio-local"
+
+
+async def test_ai_tab_cloud_provider_radio_selected(tmp_path: Path) -> None:
+    """🔵 task 005: ai_config.provider='cloud' のとき RadioSet で cloud 選択。"""
+    app = _make_app(tmp_path)
+    ai_config = AIConfig(provider="cloud")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=ai_config)
+        radio = screen.query_one("#ai-form-provider", RadioSet)
+        pressed = radio.pressed_button
+        assert pressed is not None
+        assert pressed.id == "ai-form-radio-cloud"
+
+
+async def test_ai_tab_default_ai_config_when_none(tmp_path: Path) -> None:
+    """🔵 task 005: ai_config=None でも AIConfig() 既定で描画される。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        radio = screen.query_one("#ai-form-provider", RadioSet)
+        pressed = radio.pressed_button
+        assert pressed is not None
+        assert pressed.id == "ai-form-radio-local"
+        base_url = screen.query_one("#ai-form-local-base-url", Input)
+        assert base_url.value == "http://localhost:1234/v1"
+
+
+async def test_ai_tab_cloud_model_is_label_not_input(tmp_path: Path) -> None:
+    """🔵 task 005: Cloud Model は Label (Input ではない)。"""
+    app = _make_app(tmp_path)
+    ai_config = AIConfig(
+        provider="local",
+        cloud=AICloudConfig(model="anthropic/claude-sonnet-4"),
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=ai_config)
+        body = screen.query_one("#help-ai-body", VerticalScroll)
+        # Cloud Model 文字列を含む Label がある
+        labels = list(body.query(Label))
+        joined_labels = "\n".join(str(label.render()) for label in labels)
+        assert "anthropic/claude-sonnet-4" in joined_labels
+        # cloud-model id の Input は存在しない
+        cloud_inputs = [i for i in body.query(Input) if i.id and "cloud" in i.id]
+        assert cloud_inputs == []
+
+
+async def test_ai_tab_hint_static_at_top(tmp_path: Path) -> None:
+    """🔵 task 005: AI タブ上部に CLI override hint が出る。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        joined = "\n".join(_ai_body_texts(screen))
+        assert AI_FORM_HINT in joined
+        assert "CLI override" in joined
+
+
+async def test_ai_tab_save_button_initially_disabled(tmp_path: Path) -> None:
+    """🔵 task 005: 初期 #ai-form-save は disabled=True。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        save_btn = screen.query_one("#ai-form-save", Button)
+        assert save_btn.disabled is True
+
+
+async def test_ai_tab_status_initial_text(tmp_path: Path) -> None:
+    """🔵 task 005: #ai-form-status の初期文言は AI_FORM_STATUS_INITIAL。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        status = screen.query_one("#ai-form-status", Static)
+        assert AI_FORM_STATUS_INITIAL in str(status.render())
+
+
+async def test_ai_tab_initial_ai_config_snapshot(tmp_path: Path) -> None:
+    """🔵 task 005: _initial_ai_config がタブ初期化時のスナップショット。"""
+    app = _make_app(tmp_path)
+    ai_config = AIConfig(
+        provider="local",
+        local=AILocalConfig(
+            base_url="http://localhost:5555/v1",
+            model="snapshot-model",
+            api_key="",
+        ),
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=ai_config)
+        assert screen._initial_ai_config == ai_config
+
+
+async def test_ai_tab_initial_ai_config_default_when_none(tmp_path: Path) -> None:
+    """🔵 task 005: ai_config=None でも _initial_ai_config = AIConfig()。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        assert screen._initial_ai_config == AIConfig()
+
+
+async def test_ai_tab_input_changed_resets_save_disabled(tmp_path: Path) -> None:
+    """🔵 task 005: Input.Changed で _test_ok_for_values=None / Save disabled。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        # 事前条件: Save を一旦 enable し、_test_ok_for_values をセット。
+        screen._test_ok_for_values = ("dummy",)
+        screen._set_save_enabled(True)
+        await pilot.pause()
+        save_btn = screen.query_one("#ai-form-save", Button)
+        assert save_btn.disabled is False
+        # 入力変更を発生させる
+        base_url = screen.query_one("#ai-form-local-base-url", Input)
+        base_url.value = "http://localhost:9999/v1"
+        await pilot.pause()
+        assert screen._test_ok_for_values is None
+        assert save_btn.disabled is True
+
+
+async def test_ai_tab_radio_changed_resets_save_disabled(tmp_path: Path) -> None:
+    """🔵 task 005: RadioSet.Changed で _test_ok_for_values=None / Save disabled。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        screen._test_ok_for_values = ("dummy",)
+        screen._set_save_enabled(True)
+        await pilot.pause()
+        save_btn = screen.query_one("#ai-form-save", Button)
+        assert save_btn.disabled is False
+        # RadioSet で cloud に切替
+        radio = screen.query_one("#ai-form-provider", RadioSet)
+        # cloud RadioButton にフォーカスを当てて Enter で切り替える代わりに、
+        # value 属性を直接書き換える。
+        cloud_rb = radio.query_one("#ai-form-radio-cloud")
+        cloud_rb.value = True  # type: ignore[attr-defined]
+        await pilot.pause()
+        assert screen._test_ok_for_values is None
+        assert save_btn.disabled is True
+
+
+async def test_ai_tab_checkbox_changed_resets_save_disabled(tmp_path: Path) -> None:
+    """🔵 task 005: Checkbox.Changed で _test_ok_for_values=None / Save disabled。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        screen._test_ok_for_values = ("dummy",)
+        screen._set_save_enabled(True)
+        await pilot.pause()
+        save_btn = screen.query_one("#ai-form-save", Button)
+        assert save_btn.disabled is False
+        cb = screen.query_one("#ai-form-save-api-key", Checkbox)
+        cb.value = True
+        await pilot.pause()
+        assert screen._test_ok_for_values is None
+        assert save_btn.disabled is True
+
+
+async def test_ai_tab_current_form_values_returns_widget_state(
+    tmp_path: Path,
+) -> None:
+    """🔵 task 005: _current_form_values() が現 Widget 値で AIFormValues を返す。"""
+    app = _make_app(tmp_path)
+    ai_config = AIConfig(
+        provider="local",
+        local=AILocalConfig(
+            base_url="http://localhost:1234/v1",
+            model="snapshot-model",
+            api_key="",
+        ),
+        cloud=AICloudConfig(model="cloud-test-model"),
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=ai_config)
+        screen.query_one("#ai-form-local-base-url", Input).value = "http://x/y"
+        screen.query_one("#ai-form-local-model", Input).value = "edited-model"
+        screen.query_one("#ai-form-local-api-key", Input).value = "edited-key"
+        screen.query_one("#ai-form-save-api-key", Checkbox).value = True
+        await pilot.pause()
+        values = screen._current_form_values()
+        assert values.provider == "local"
+        assert values.local_base_url == "http://x/y"
+        assert values.local_model == "edited-model"
+        assert values.local_api_key == "edited-key"
+        assert values.save_api_key is True
+        assert values.cloud_model == "cloud-test-model"
+
+
+async def test_ai_tab_buttons_present(tmp_path: Path) -> None:
+    """🔵 task 005: Test/Save/Reset ボタンが存在する。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=None)
+        assert screen.query_one("#ai-form-test", Button) is not None
+        assert screen.query_one("#ai-form-save", Button) is not None
+        assert screen.query_one("#ai-form-reset", Button) is not None
+
+
+async def test_ai_tab_last_error_none_shows_dash(tmp_path: Path) -> None:
+    """🔵 agent.last_error is None の場合、エラー欄に (なし) と表示。"""
+    app = _make_app(tmp_path)
+    agent = FakeAIAgent(last_error=None)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=agent)
+        joined = "\n".join(_ai_body_texts(screen))
+        assert "(なし)" in joined
+
+
+async def test_ai_tab_last_error_displayed_in_red(tmp_path: Path) -> None:
+    """🔵 agent.last_error がある場合、message と timestamp が markup [red]
+    または class で表示される。"""
+    app = _make_app(tmp_path)
+    err = AIErrorInfo(
+        message="Connection refused: http://localhost:1234/v1",
+        timestamp="2026-04-27T13:42:15",
+    )
+    agent = FakeAIAgent(last_error=err)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=agent)
+        joined = "\n".join(_ai_body_texts(screen))
+        assert "Connection refused" in joined
+        assert "2026-04-27T13:42:15" in joined
+        # 赤字スタイルの判定: markup [red] または .help-ai-error クラス
+        body = screen.query_one("#help-ai-body", VerticalScroll)
+        red_class_widgets = list(body.query(".help-ai-error"))
+        has_red_markup = "[red]" in joined or "red" in joined.lower()
+        assert red_class_widgets or has_red_markup
+
+
+async def test_ai_tab_config_path_shown(tmp_path: Path) -> None:
+    """🔵 config_path を渡すと末尾に Config: <path> が出る。"""
+    app = _make_app(tmp_path)
+    cfg_path = tmp_path / "config.yaml"
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, config_path=cfg_path)
+        joined = "\n".join(_ai_body_texts(screen))
+        assert "Config" in joined
+        assert str(cfg_path) in joined
+
+
+async def test_ai_tab_config_path_omitted_when_none(tmp_path: Path) -> None:
+    """🔵 config_path が None なら Config: 行は出ない。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, config_path=None)
+        joined = "\n".join(_ai_body_texts(screen))
+        # "Config:" prefix で始まる行は無いはず
+        assert "Config:" not in joined
+
+
 async def test_static_widgets_present_for_each_section(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     async with app.run_test() as pilot:
@@ -427,3 +833,100 @@ async def test_static_widgets_present_for_each_section(tmp_path: Path) -> None:
         # 行が一つも無い場合は (なし) Label が出る
         labels = list(screen.query(Label))
         assert labels  # 何らかの行が描画されている
+
+
+# ---------------------------------------------------------------------------
+# app_config 引数 (task 002 ai-settings-edit-ui)
+
+
+def _make_app_config() -> AppConfig:
+    """🔵 Intent: app_config 保持テスト用のサンプル AppConfig を組み立てる。"""
+    return AppConfig(
+        version=1,
+        tree_width=20,
+        right_width=15,
+        right_visible=True,
+        theme="textual-dark",
+        ai=AIConfig(
+            provider="local",
+            local=AILocalConfig(
+                base_url="http://localhost:1234/v1",
+                model="my-local-model",
+                api_key="",
+            ),
+            cloud=AICloudConfig(model="anthropic/claude-sonnet-4"),
+        ),
+    )
+
+
+def test_help_screen_no_args_construction() -> None:
+    """🔵 引数を一切渡さない HelpScreen() が従来通り生成できる。"""
+    screen = HelpScreen()
+    assert screen._app_config is None
+
+
+def test_help_screen_app_config_is_held() -> None:
+    """🔵 app_config を渡すと _app_config が同一オブジェクトを保持する。"""
+    cfg = _make_app_config()
+    screen = HelpScreen(app_config=cfg)
+    assert screen._app_config is cfg
+
+
+def test_help_screen_app_config_default_none() -> None:
+    """🔵 app_config を渡さない場合 _app_config is None。"""
+    screen = HelpScreen(agent=None, ai_config=None, config_path=None)
+    assert screen._app_config is None
+
+
+def test_help_screen_app_config_keyword_only() -> None:
+    """🔵 app_config はキーワード専用引数 (位置引数で TypeError)。"""
+    cfg = _make_app_config()
+    import pytest
+
+    # current_pane 以降は keyword only。位置引数 6 個目に cfg を置くと TypeError。
+    with pytest.raises(TypeError):
+        HelpScreen(None, None, None, None, cfg)  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------------------
+# Reset ハンドラ単体 (task 007)
+
+
+async def test_reset_handler_restores_form_to_initial(tmp_path: Path) -> None:
+    """🔵 task 007: _on_reset_pressed が _initial_ai_config 値にフォームを戻す。"""
+    initial = AIConfig(
+        provider="local",
+        local=AILocalConfig(
+            base_url="http://localhost:1234/v1",
+            model="initial-model",
+            api_key="",
+        ),
+        cloud=AICloudConfig(model="anthropic/claude-sonnet-4"),
+    )
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        screen = await _push_help_screen(app, pilot, agent=None, ai_config=initial)
+        # 編集
+        screen.query_one("#ai-form-local-base-url", Input).value = "http://x/v1"
+        screen.query_one("#ai-form-local-model", Input).value = "edited"
+        screen.query_one("#ai-form-save-api-key", Checkbox).value = True
+        # Save 有効状態を擬似的に作る
+        screen._test_ok_for_values = ("dummy",)
+        screen._set_save_enabled(True)
+        await pilot.pause()
+        # Reset
+        screen._on_reset_pressed()
+        await pilot.pause()
+        # 各フォーム値が initial に戻る
+        assert (
+            screen.query_one("#ai-form-local-base-url", Input).value
+            == "http://localhost:1234/v1"
+        )
+        assert screen.query_one("#ai-form-local-model", Input).value == "initial-model"
+        assert screen.query_one("#ai-form-save-api-key", Checkbox).value is False
+        # Save 無効化 / Test 成功フラグクリア / status は中立に
+        assert screen.query_one("#ai-form-save", Button).disabled is True
+        assert screen._test_ok_for_values is None
+        status = screen.query_one("#ai-form-status", Static)
+        assert AI_FORM_STATUS_INITIAL in str(status.render())
