@@ -51,7 +51,7 @@ async def test_double_toggle_during_debounce_saves_only_final_state(
 ) -> None:
     """🔵 debounce 中に再トグル → save_config は 1 回、最終状態のみ保存."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             await pilot.press("ctrl+b")
@@ -90,7 +90,7 @@ async def test_splitter_drag_keeps_right_visible_true(
 ) -> None:
     """🔵 表示状態で splitter drag → right_width 更新 + right_visible True."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             tree_w = pilot.app.query_one("#tree").size.width
@@ -120,7 +120,7 @@ async def test_splitter_resize_during_invisible_does_not_change_right_width(
         },
     )
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             # 非表示状態を確認
@@ -187,7 +187,7 @@ async def test_left_splitter_resize_during_invisible_uses_loaded_right_width(
         },
     )
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             assert pilot.app._right_visible is False
@@ -233,7 +233,7 @@ async def test_theme_rapid_changes_debounce_to_single_save(
         "gruvbox",
         "dracula",
     ]
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             initial_calls = mock_save.call_count
@@ -252,7 +252,7 @@ async def test_splitter_resize_after_theme_change_keeps_theme(
 ) -> None:
     """🔵 theme 変更 → splitter drag → flush 時に theme が消えていない."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             pilot.app.theme = "nord"
@@ -274,7 +274,7 @@ async def test_splitter_resize_then_theme_change_flush_includes_all(
 ) -> None:
     """🔵 splitter resize → theme 変更 → 500ms flush で widths/theme が含まれる."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             tree_w = pilot.app.query_one("#tree").size.width
@@ -296,7 +296,7 @@ async def test_toggle_after_theme_change_keeps_theme(
 ) -> None:
     """🔵 theme 変更 → Ctrl+B トグル → flush で theme が消えていない."""
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
-    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+    with patch("aidd_fv.commands.tui_pane_state.save_config") as mock_save:
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             pilot.app.theme = "nord"

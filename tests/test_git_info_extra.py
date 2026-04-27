@@ -12,7 +12,6 @@ from typing import get_args
 
 import pytest
 
-from aidd_fv.services import git_info as git_info_module
 from aidd_fv.services.git_info import (
     STATUS_DISPLAY_SYMBOL,
     WORKTREE_ICON_LINKED,
@@ -21,6 +20,12 @@ from aidd_fv.services.git_info import (
     StatusCode,
     get_worktree_kind,
 )
+
+# 🔵 git_info を package 化したため、submodule を直接 monkeypatch 対象にする。
+# - _run_git は worktree.py が import 済みのバインドを差し替える
+# - get_status_map は status_map.py 内で list_changed_files が直接参照する
+from aidd_fv.services.git_info import status_map as _git_info_status_map
+from aidd_fv.services.git_info import worktree as git_info_module
 
 
 def test_status_display_symbol_keys_match_status_code() -> None:
@@ -174,8 +179,10 @@ def _patch_status_map(
     mapping: dict[Path, str],
 ) -> None:
     # 🔵 get_status_map を差し替えるユーティリティ。
+    # list_changed_files は status_map.py 内の get_status_map を参照するため、
+    # submodule 側を直接書き換える必要がある。
     monkeypatch.setattr(
-        git_info_module,
+        _git_info_status_map,
         "get_status_map",
         lambda cwd: dict(mapping),
     )

@@ -111,9 +111,11 @@ def test_get_diff_command_error_propagates(
     git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # 🔵 Intent: git バイナリが非ゼロで終了する場合 GitCommandError が伝搬する。
-    import aidd_fv.services.git_info as gi
+    # git_info を package 化したため、get_diff が直接参照する submodule
+    # (branch.py) の _run_git バインドを差し替える。
+    from aidd_fv.services.git_info import branch as _branch
 
-    real_run_git = gi._run_git
+    real_run_git = _branch._run_git
 
     def fake_run_git(cwd: Path, args: list[str]):
         if args and args[0] == "diff":
@@ -125,14 +127,16 @@ def test_get_diff_command_error_propagates(
             )
         return real_run_git(cwd, args)
 
-    monkeypatch.setattr(gi, "_run_git", fake_run_git)
+    monkeypatch.setattr(_branch, "_run_git", fake_run_git)
     with pytest.raises(GitCommandError):
         get_diff(git_repo, git_repo / "file.txt", scope="head")
 
 
 def test_get_diff_argv_mapping(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # 🔵 Intent: scope ごとの argv マッピングを固定表どおり組み立てる。
-    import aidd_fv.services.git_info as gi
+    # _ensure_git_repo は runner.is_git_repo を参照するため runner 側を直接差し替える。
+    from aidd_fv.services.git_info import branch as _branch
+    from aidd_fv.services.git_info import runner as _runner
 
     captured: list[list[str]] = []
 
@@ -145,8 +149,8 @@ def test_get_diff_argv_mapping(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
             args=["git", *args], returncode=0, stdout="", stderr=""
         )
 
-    monkeypatch.setattr(gi, "is_git_repo", fake_is_repo)
-    monkeypatch.setattr(gi, "_run_git", fake_run_git)
+    monkeypatch.setattr(_runner, "is_git_repo", fake_is_repo)
+    monkeypatch.setattr(_branch, "_run_git", fake_run_git)
 
     target = tmp_path / "a.txt"
     get_diff(tmp_path, target, scope="unstaged")

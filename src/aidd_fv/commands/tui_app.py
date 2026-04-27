@@ -1,10 +1,11 @@
 """Textual App skeleton for the AI-assisted TUI file explorer.
 
-旧 ``tui_app.py`` に集中していた DirectoryTree 拡張・既定 FileIO/GitInfo・AI
-コンテキスト構築は split-tui-app タスクで以下の専用モジュールへ移動済み:
+旧 ``tui_app.py`` に集中していた責務は以下の専用モジュールへ分離済み:
 - ``commands.widgets.explorer_tree`` … ``_ExplorerTree`` と git status 定数
 - ``commands.tui_default_services`` … ``_DefaultFileIO`` / ``_DefaultGitInfo``
 - ``commands.tui_ai_context`` … ``build_file_context`` / ``build_diff_context``
+- ``commands.tui_worktree_switch`` … worktree 切替の適用 / 確認 / ロールバック
+- ``commands.tui_pane_state`` … 右ペイントグル / 幅退避 / debounce save
 """
 
 from __future__ import annotations
@@ -49,13 +50,11 @@ from aidd_fv.commands.widgets.help_screen import (
 from aidd_fv.commands.widgets.splitter import Splitter
 from aidd_fv.services.ai_agent import AIAgent, FileContext
 from aidd_fv.services.config import (
-    CURRENT_VERSION,
     MIN_VIEW_WIDTH,
     AppConfig,
     clamp_widths,
     compute_initial_widths,
     load_config,
-    save_config,
 )
 from aidd_fv.services.file_io import EditorLaunchError, FileIOService
 from aidd_fv.services.git_info import GitInfoService
@@ -166,24 +165,9 @@ class TuiApp(App[None]):
         self._refresh_tree_git_status()
 
     def on_splitter_resized(self, event: Splitter.Resized) -> None:
-        # 🔵 タスク004: 右ペイン非表示中に発火した「右ペインを target とする」
-        # Resized は #right.size.width=0 を読み込んでしまい right_width を破壊する。
-        # その経路でのみ早期 return する (左 splitter の resize は通常通り処理)。
-        if not self._right_visible and event.target_id == "right":
-            return
-        tree_w = self.query_one("#tree").size.width
-        # 🔵 非表示中は実 size.width=0 になるため、loaded_cfg / 退避値を採用する。
-        if self._right_visible:
-            right_w = self.query_one("#right").size.width
-        else:
-            right_w = self._resolved_right_width()
-        # 🟡 タスク005: ヘルパ経由で theme=self.theme が必ず含まれるようにする。
-        self._pending_config = self._make_pending_config(
-            tree_width=tree_w,
-            right_width=right_w,
-            right_visible=self._right_visible,
-        )
-        self._restart_save_timer()
+        from aidd_fv.commands import tui_pane_state as _ps
+
+        _ps.handle_splitter_resized(self, event)
 
     def _make_pending_config(
         self,
@@ -192,73 +176,34 @@ class TuiApp(App[None]):
         right_width: int | None,
         right_visible: bool,
     ) -> AppConfig:
-        """🟡 タスク005: 全 save トリガー共通の AppConfig 構築ヘルパ。
+        from aidd_fv.commands import tui_pane_state as _ps
 
-        theme は常に self.theme を採用し、splitter / トグル等どの保存トリガーから
-        でも yaml の `theme` キーが消えないようにする。
-        """
-        return AppConfig(
-            version=CURRENT_VERSION,
+        return _ps.make_pending_config(
+            self,
             tree_width=tree_width,
             right_width=right_width,
             right_visible=right_visible,
-            theme=self.theme,
         )
 
     def watch_theme(self, old: str, new: str) -> None:
-        """🔵 タスク005: Textual reactive。テーマ変更を debounce save に乗せる。
+        from aidd_fv.commands import tui_pane_state as _ps
 
-        - 同値再代入は no-op（on_mount での self.theme = cfg.theme が即時に
-          watch_theme を発火させ、起動直後に同値で save が走る現象を回避）。
-        - base = _pending_config or _loaded_cfg を起点に theme=new を replace。
-        - 両方 None の compose 直後等では theme を含む最小 AppConfig を保険として構築。
-        """
-        if old == new:
-            return
-        base = self._pending_config or self._loaded_cfg
-        if base is None:
-            base = AppConfig(
-                version=CURRENT_VERSION,
-                tree_width=None,
-                right_width=None,
-                right_visible=self._right_visible,
-                theme=new,
-            )
-        self._pending_config = dataclasses.replace(base, theme=new)
-        self._restart_save_timer()
+        _ps.handle_theme_changed(self, old, new)
 
     def _resolved_right_width(self) -> int:
-        """🟡 非表示中に save する際の right_width 解決順。
+        from aidd_fv.commands import tui_pane_state as _ps
 
-        last_right_width (直近表示時の幅) > loaded_cfg.right_width >
-        initial_right_width > MIN_RIGHT_WIDTH の優先で取得する。
-        """
-        if self._last_right_width is not None:
-            return self._last_right_width
-        if self._loaded_cfg is not None and self._loaded_cfg.right_width is not None:
-            return self._loaded_cfg.right_width
-        if self._initial_right_width is not None:
-            return self._initial_right_width
-        from aidd_fv.services.config import MIN_RIGHT_WIDTH
-
-        return MIN_RIGHT_WIDTH
+        return _ps.resolved_right_width(self)
 
     def _restart_save_timer(self) -> None:
-        """🔵 既存 timer をリセットして 500ms debounce を再開する共通ヘルパ。"""
-        if self._save_timer is not None:
-            self._save_timer.stop()
-        self._save_timer = self.set_timer(self._SAVE_DEBOUNCE_SEC, self._flush_save)
+        from aidd_fv.commands import tui_pane_state as _ps
+
+        _ps.restart_save_timer(self)
 
     def _flush_save(self) -> None:
-        if self._pending_config is None:
-            return
-        try:
-            save_config(self._pending_config)
-        except OSError as exc:
-            self._notify_error(f"config.yaml 保存失敗: {exc}")
-        finally:
-            self._pending_config = None
-            self._save_timer = None
+        from aidd_fv.commands import tui_pane_state as _ps
+
+        _ps.flush_save(self)
 
     def on_unmount(self) -> None:
         if self._save_timer is not None:
@@ -429,51 +374,20 @@ class TuiApp(App[None]):
         )
 
     def action_toggle_right_pane(self) -> None:
-        """🔵 Intent: タスク仕様の Ctrl+B / Header ボタンから呼ばれるトグル本体。
+        """🔵 Ctrl+B / Header ボタンから呼ばれる右ペイントグル (詳細は委譲先参照)。"""
+        from aidd_fv.commands import tui_pane_state as _ps
 
-        - 表示中 → 現在幅を `_last_right_width` に退避し、`#right` と
-          `#splitter-right` を `display=False` に。
-        - 非表示中 → 直前幅 / 初期幅でクランプ復元し再表示。
-        - 状態変更後、Header ボタンラベルを更新し、保存をスケジュール。
-        """
-        self._safely_blur_right_pane()
-        right = self.query_one("#right")
-        splitter = self.query_one("#splitter-right")
-        if self._right_visible:
-            self._last_right_width = right.size.width
-            right.display = False
-            splitter.display = False
-            self._right_visible = False
-        else:
-            right.display = True
-            splitter.display = True
-            terminal_w = self.size.width
-            tree_w = self.query_one("#tree").size.width
-            restore = self._last_right_width or self._initial_right_width or 0
-            _, restore = clamp_widths(tree_w, restore, terminal_w)
-            right.styles.width = restore
-            self._right_visible = True
-        self._update_header_button_label()
-        self._schedule_save_pane_state()
+        _ps.toggle_right_pane(self)
 
     def _safely_blur_right_pane(self) -> None:
-        """🟡 Intent: AIChatPanel Input にフォーカスがある状態で Ctrl+B を
-        押した際、focus 配下の widget が消えるとクラッシュ要因になり得る。
-        フォーカスを App ルートへ退避することで安全に倒す。
-        """
-        focused = self.focused
-        if focused is None:
-            return
-        right = self.query_one("#right")
-        if right in focused.ancestors_with_self:
-            self.set_focus(None)
+        from aidd_fv.commands import tui_pane_state as _ps
+
+        _ps.safely_blur_right_pane(self)
 
     def _update_header_button_label(self) -> None:
-        """🔵 Intent: トグルボタン #toggle-right のラベルを現状態に同期。"""
-        btn = self._try_query_id("#toggle-right", Button)
-        if btn is None:
-            return
-        btn.label = "▶" if self._right_visible else "◀"
+        from aidd_fv.commands import tui_pane_state as _ps
+
+        _ps.update_header_button_label(self)
 
     def _try_query_id(self, selector: str, type_):  # type: ignore[no-untyped-def]
         # 🟡 query_one(selector, type) の防御版。compose 直後の不在で例外を吐かない。
@@ -488,24 +402,6 @@ class TuiApp(App[None]):
             self.action_toggle_right_pane()
 
     def _schedule_save_pane_state(self) -> None:
-        """🔵 Intent: トグルで変化した right_visible を pending に反映し
-        500ms debounce で永続化する。
+        from aidd_fv.commands import tui_pane_state as _ps
 
-        - 既に pending があるなら base にして replace、無ければ loaded_cfg を base。
-        - loaded_cfg も未確定 (compose 直後等) なら CURRENT_VERSION の最小 cfg。
-        - tree_width / right_width はトグルで変更しないため、base を維持する。
-        """
-        base = self._pending_config or self._loaded_cfg
-        if base is None:
-            # 🟡 タスク005: base が None でも theme が消えないよう self.theme を反映。
-            base = AppConfig(
-                version=CURRENT_VERSION,
-                tree_width=None,
-                right_width=None,
-                right_visible=self._right_visible,
-                theme=self.theme,
-            )
-        self._pending_config = dataclasses.replace(
-            base, right_visible=self._right_visible
-        )
-        self._restart_save_timer()
+        _ps.schedule_save_pane_state(self)
