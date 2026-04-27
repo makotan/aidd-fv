@@ -213,6 +213,21 @@ class DiffView(Static):
             )
         return DiffStyles(**kwargs)
 
+    # 🔵 Intent: PRD FR-07 — 外部から作業ディレクトリを差し替える公開 API。
+    # キャッシュは無効化するが、`refresh_diff` は呼び出さない (呼び側責務)。
+    def set_cwd(self, new_path: Path) -> None:
+        self._cwd = new_path
+        self._hunks_cache = None
+        self._last_scope = None
+
+    # 🔵 Intent: PRD FR-05 — 表示状態を空に戻す公開 API。`FileViewPane.clear`
+    # から呼ばれる。再表示は呼び側が `show_diff` で行う。
+    def clear(self) -> None:
+        self._path = None
+        self._hunks_cache = None
+        self._last_scope = None
+        self._update("")
+
     # 🔵 Intent: 表示対象パスを設定し refresh_diff を呼ぶ。Task 010 の
     # FileViewPane.show_diff と同じ役割。
     def show_diff(self, path: Path) -> None:

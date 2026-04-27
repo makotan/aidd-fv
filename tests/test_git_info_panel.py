@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from rich.text import Text
-from textual.widgets import OptionList, Static, TabbedContent, TextArea
+from textual.widgets import OptionList, Select, Static, TabbedContent, TextArea
 
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.diff_view import DiffView
@@ -23,17 +23,23 @@ from aidd_fv.services.git_info import (
     DiffScope,
     GitStatus,
     NotAGitRepoError,
+    Worktree,
 )
 
 
 def _renderable_text(panel: GitInfoPanel) -> str:
-    """🔵 Intent: Vertical 化された GitInfoPanel のヘッダ Static の中身を
-    文字列で取り出す。Text の場合は .plain を返す。"""
-    header = panel.query_one("#git-header", Static)
-    r = getattr(header, "_Static__content", None)
-    if isinstance(r, Text):
-        return r.plain
-    return str(r)
+    """🔵 TASK-003 後: 非 git 時は Static の中身、git 時は Select の選択中
+    ラベル (= 現在 worktree のラベル) を返す。
+    Text なら .plain を返す。"""
+    static = panel.query_one("#git-header-static", Static)
+    if static.display:
+        r = getattr(static, "_Static__content", None)
+        return r.plain if isinstance(r, Text) else str(r)
+    select = panel.query_one("#git-header-select", Select)
+    for prompt, value in select._options:
+        if isinstance(value, str) and value == select.value:
+            return prompt.plain if isinstance(prompt, Text) else str(prompt)
+    return ""
 
 
 def _option_labels(panel: GitInfoPanel) -> list[str]:
@@ -172,11 +178,31 @@ def _patch_list_changed_files(monkeypatch, files: list[ChangedFile]) -> None:
     )
 
 
+def _patch_worktrees(monkeypatch, items: list[Worktree]) -> None:
+    """🔵 widget モジュール内の list_worktrees を monkeypatch する。"""
+    monkeypatch.setattr(
+        "aidd_fv.commands.widgets.git_info_panel.list_worktrees",
+        lambda cwd: items,
+    )
+
+
+def _make_main_worktree(path: Path, branch: str = "main") -> Worktree:
+    """🔵 helper: 単一 main worktree の Worktree を生成。"""
+    return Worktree(
+        path=path.resolve(),
+        branch=branch,
+        is_detached=False,
+        is_main=True,
+        head="aaaaaaa",
+    )
+
+
 async def test_panel_shows_branch_and_empty_status_clean_repo(
     tmp_path: Path, monkeypatch
 ) -> None:
     _patch_worktree_kind(monkeypatch, "main")
     _patch_list_changed_files(monkeypatch, [])
+    _patch_worktrees(monkeypatch, [_make_main_worktree(tmp_path, "main")])
     git = FakeGitInfo(branch="main", status_short="")
     fio = FakeFileIO()
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
@@ -212,6 +238,11 @@ async def test_panel_shows_not_a_git_repo_for_non_git(
 async def test_ctrl_g_refreshes_status(tmp_path: Path, monkeypatch) -> None:
     _patch_worktree_kind(monkeypatch, "main")
     _patch_list_changed_files(monkeypatch, [])
+    state: dict[str, list[Worktree]] = {"wt": [_make_main_worktree(tmp_path, "main")]}
+    monkeypatch.setattr(
+        "aidd_fv.commands.widgets.git_info_panel.list_worktrees",
+        lambda cwd: state["wt"],
+    )
     git = FakeGitInfo(branch="main", status_short="")
     fio = FakeFileIO()
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
@@ -225,6 +256,9 @@ async def test_ctrl_g_refreshes_status(tmp_path: Path, monkeypatch) -> None:
         panel = pilot.app.query_one(GitInfoPanel)
         text_before = _renderable_text(panel)
         git._branch = "develop"
+        # 🔵 ctrl+g リフレッシュで Select の選択肢が更新される。worktree も
+        # 新ブランチに差し替える。
+        state["wt"] = [_make_main_worktree(tmp_path, "develop")]
         await pilot.press("ctrl+g")
         await pilot.pause()
         text_after = _renderable_text(panel)
@@ -235,6 +269,11 @@ async def test_ctrl_g_refreshes_status(tmp_path: Path, monkeypatch) -> None:
 async def test_save_triggers_git_panel_refresh(tmp_path: Path, monkeypatch) -> None:
     _patch_worktree_kind(monkeypatch, "main")
     _patch_list_changed_files(monkeypatch, [])
+    state: dict[str, list[Worktree]] = {"wt": [_make_main_worktree(tmp_path, "main")]}
+    monkeypatch.setattr(
+        "aidd_fv.commands.widgets.git_info_panel.list_worktrees",
+        lambda cwd: state["wt"],
+    )
     target = tmp_path / "a.txt"
     target.write_text("hello")
     git = FakeGitInfo(branch="main", status_short="")
@@ -247,6 +286,7 @@ async def test_save_triggers_git_panel_refresh(tmp_path: Path, monkeypatch) -> N
         # 🔵 save → Saved → GitInfoPanel.refresh_status 経由で表示が更新される
         # ことを branch 変更で確認する。
         git._branch = "post-save"
+        state["wt"] = [_make_main_worktree(tmp_path, "post-save")]
         pane.load_file(target)
         await pilot.pause()
         ta = pane.query_one("#text-area", TextArea)

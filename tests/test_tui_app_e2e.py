@@ -37,14 +37,18 @@ async def _wait_for(
 
 
 def _git_panel_text(panel: GitInfoPanel) -> str:
-    """🔵 GitInfoPanel (Vertical) のヘッダ Static の中身を文字列化する."""
-    from textual.widgets import Static
+    """🔵 TASK-003 後: 非 git 時は Static、git 時は Select 選択中ラベルを返す。"""
+    from textual.widgets import Select, Static
 
-    header = panel.query_one("#git-header", Static)
-    r = getattr(header, "_Static__content", None)
-    if isinstance(r, Text):
-        return r.plain
-    return str(r)
+    static = panel.query_one("#git-header-static", Static)
+    if static.display:
+        r = getattr(static, "_Static__content", None)
+        return r.plain if isinstance(r, Text) else str(r)
+    select = panel.query_one("#git-header-select", Select)
+    for prompt, value in select._options:
+        if isinstance(value, str) and value == select.value:
+            return prompt.plain if isinstance(prompt, Text) else str(prompt)
+    return ""
 
 
 def _log_lines(panel: AIChatPanel) -> list[str]:

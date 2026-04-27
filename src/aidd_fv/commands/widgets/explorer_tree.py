@@ -75,6 +75,25 @@ class _ExplorerTree(DirectoryTree):
             return list(paths)
         return [p for p in paths if not p.name.startswith(".")]
 
+    def set_root(self, new_path: Path) -> None:
+        # 🔵 Intent: PRD FR-07 — worktree 切替で tree の root を差し替える
+        # 公開 API。private 属性 (`_status_map` / `_dirty_dirs` / `_root_resolved`)
+        # を呼び側に晒さないため本メソッドで一括更新する。`reload()` 自体は
+        # DirectoryTree の公開 API でルート再列挙を起動する。
+        self.path = str(new_path)
+        self._root_resolved = new_path.resolve()
+        self._status_map = {}
+        self._dirty_dirs = set()
+        self.reload()
+
+    def set_show_hidden(self, value: bool) -> None:
+        # 🔵 Intent: 実行中の dotfile 表示切替。`filter_paths` は呼び出し毎に
+        # `self._show_hidden` を参照するため、フラグ更新後 `reload()` で再列挙する。
+        if self._show_hidden == value:
+            return
+        self._show_hidden = value
+        self.reload()
+
     def refresh_git_status(self) -> None:
         # 🔵 Intent: tree.path (= cwd) に対し get_status_map → compute_dirty_dirs
         # を順に呼び、内部キャッシュを更新したのち self.refresh() で再描画を促す。

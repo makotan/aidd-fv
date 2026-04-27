@@ -95,6 +95,38 @@ class FileViewPane(Widget):
                         id="diff-view",
                     )
 
+    # 🔵 Intent: PRD FR-07 — 外部から cwd を差し替える公開 API。
+    # 配下の DiffView も追従させる。`refresh_diff` は呼び側責務。
+    def set_cwd(self, new_path: Path) -> None:
+        self._cwd = new_path
+        try:
+            diff_view = self.query_one("#diff-view", DiffView)
+        except Exception:
+            return
+        diff_view.set_cwd(new_path)
+
+    # 🔵 Intent: PRD FR-05 / FR-07 — 編集中の状態を破棄して空表示に戻す。
+    # `_suppress_changed` で text 代入時の Changed イベントを吸収し、
+    # dirty が誤って True に立たないようにする。
+    def clear(self) -> None:
+        try:
+            text_area = self.query_one("#text-area", AnnotatedTextArea)
+        except Exception:
+            text_area = None
+        if text_area is not None:
+            self._suppress_changed += 1
+            text_area.text = ""
+            text_area.changed_lines = {}
+        self._loaded = None
+        self._current_path = None
+        self.dirty = False
+        # DiffView もクリアする (path 依存表示を空に戻す)。
+        try:
+            diff_view = self.query_one("#diff-view", DiffView)
+        except Exception:
+            return
+        diff_view.clear()
+
     # 🔵 Intent: 指定パスを読み込み View タブに表示する。
     # FileTooLargeError / BinaryFileError は警告メッセージで置換する。
     def load_file(self, path: Path) -> None:

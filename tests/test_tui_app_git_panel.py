@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 from rich.text import Text
-from textual.widgets import OptionList, Static, TextArea
+from textual.widgets import OptionList, Select, Static, TextArea
 
 from aidd_fv.commands.tui_app import TuiApp, _ExplorerTree
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
@@ -69,11 +69,17 @@ def _make_repo_with_changes(tmp_path: Path) -> Path:
 
 
 def _renderable_text(panel: GitInfoPanel) -> str:
-    header = panel.query_one("#git-header", Static)
-    r = getattr(header, "_Static__content", None)
-    if isinstance(r, Text):
-        return r.plain
-    return str(r)
+    """🔵 TASK-003 後: 非 git 時は Static 文字列、git 時は Select 選択中
+    ラベルを返す。"""
+    static = panel.query_one("#git-header-static", Static)
+    if static.display:
+        r = getattr(static, "_Static__content", None)
+        return r.plain if isinstance(r, Text) else str(r)
+    select = panel.query_one("#git-header-select", Select)
+    for prompt, value in select._options:
+        if isinstance(value, str) and value == select.value:
+            return prompt.plain if isinstance(prompt, Text) else str(prompt)
+    return ""
 
 
 def _option_id_index(option_list: OptionList, abs_path: Path) -> int | None:

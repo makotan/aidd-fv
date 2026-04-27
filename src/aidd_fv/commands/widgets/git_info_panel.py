@@ -21,7 +21,7 @@ from textual.message import Message
 from textual.strip import Strip
 from textual.style import Style
 from textual.visual import Padding as VisualPadding
-from textual.widgets import OptionList, Static
+from textual.widgets import OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from aidd_fv.services.git_info import (
@@ -31,8 +31,10 @@ from aidd_fv.services.git_info import (
     ChangedFile,
     GitInfoService,
     NotAGitRepoError,
-    get_worktree_kind,
+    Worktree,
+    get_worktree_kind,  # noqa: F401  # tests monkeypatch via this module
     list_changed_files,
+    list_worktrees,
 )
 
 
@@ -57,6 +59,18 @@ def format_changed_file_label(cf: ChangedFile) -> Text:
     text.no_wrap = True
     text.overflow = "ellipsis"
     return text
+
+
+def _format_worktree_label(wt: Worktree) -> str:
+    # 🔵 PRD FR-01 / §5.4.1 — worktree の Select ラベル整形ルール:
+    #   - is_main=True               → "🌿 <branch>"
+    #   - linked & not detached      → "🌴 <branch>"
+    #   - detached HEAD              → "🌴 (detached: <sha7>)"
+    icon = WORKTREE_ICON_MAIN if wt.is_main else WORKTREE_ICON_LINKED
+    if wt.is_detached:
+        sha7 = wt.head[:7] if wt.head else ""
+        return f"{icon} (detached: {sha7})"
+    return f"{icon} {wt.branch}"
 
 
 class _HScrollOptionList(OptionList):
@@ -173,6 +187,23 @@ class GitInfoPanel(Vertical):
             super().__init__()
             self.path = path
 
+    class WorktreeChanged(Message):
+        """🔵 FR-03: ヘッダ Select で worktree が切り替えられたことを親
+        (TuiApp) に伝える Message。
+
+        - `new_path`: 新しく選ばれた worktree のパス
+        - `old_path`: 変更前の worktree のパス (= 変更時点の `panel._cwd`)
+
+        受信側 (TuiApp) は dirty チェック → 確認ダイアログ → 採用/ロールバック
+        を判断する。ロールバック時は呼び出し元で `select.prevent(Select.Changed)`
+        ブロック内で `select.value` を戻すことで本 Message の二重発火を防ぐ。
+        """
+
+        def __init__(self, new_path: Path, old_path: Path) -> None:
+            super().__init__()
+            self.new_path = new_path
+            self.old_path = old_path
+
     def __init__(
         self,
         *,
@@ -185,9 +216,17 @@ class GitInfoPanel(Vertical):
         self._git = git
         self._cwd = cwd
 
+    def set_cwd(self, new_path: Path) -> None:
+        # 🔵 Intent: PRD FR-07 — 外部から作業ディレクトリを差し替える公開 API。
+        # `refresh_status()` は呼び出さない (呼び側 = TuiApp の責務)。
+        # 単体テストの責務分離を意識した設計。
+        self._cwd = new_path
+
     def compose(self) -> ComposeResult:
-        # 🔵 PRD §5.3.3: ヘッダ Static + OptionList の 2 段構成。
-        yield Static("", id="git-header")
+        # 🔵 PRD FR-01: ヘッダは worktree 一覧 Select。非 git 用フォールバックの
+        # Static も同時に mount し、refresh_status() で display を出し分ける。
+        yield Static("", id="git-header-static")
+        yield Select[str]([], id="git-header-select", prompt="", allow_blank=True)
         yield _HScrollOptionList(id="git-list")
 
     def on_mount(self) -> None:
@@ -195,24 +234,38 @@ class GitInfoPanel(Vertical):
         self.refresh_status()
 
     def refresh_status(self) -> None:
-        """🔵 NFR-06: 外部 API。ヘッダと OptionList を最新状態に更新する。"""
-        header = self.query_one("#git-header", Static)
+        """🔵 NFR-06 / PRD FR-01: 外部 API。
+        Select の選択肢と display、Static のフォールバック表示、
+        OptionList の更新ファイル一覧をすべて最新状態に更新する。
+        """
+        static = self.query_one("#git-header-static", Static)
+        select = self.query_one("#git-header-select", Select)
         option_list = self.query_one("#git-list", OptionList)
 
-        # 🔵 非 git: branch 取得時に NotAGitRepoError → ヘッダのみ dim 表示。
+        # 🔵 非 git: branch 取得時に NotAGitRepoError → Static のみ表示し
+        # Select / OptionList を非表示にする。
         try:
-            branch = self._git.get_branch(self._cwd)
+            self._git.get_branch(self._cwd)
         except NotAGitRepoError:
-            header.update(Text("(not a git repo)", style="dim"))
+            static.update(Text("(not a git repo)", style="dim"))
+            static.display = True
+            select.display = False
             option_list.clear_options()
             option_list.display = False
             return
 
-        # 🔵 git: worktree アイコン + branch をヘッダに反映。
-        kind = get_worktree_kind(self._cwd)
-        icon = WORKTREE_ICON_LINKED if kind == "linked" else WORKTREE_ICON_MAIN
-        header_text = Text(f"{icon} {branch}", style="bold")
-        header.update(header_text)
+        # 🔵 git: Static は非表示、Select に worktree 一覧を流し込む。
+        static.display = False
+        worktrees = list_worktrees(self._cwd)
+        options = [(_format_worktree_label(wt), str(wt.path)) for wt in worktrees]
+        select.set_options(options)
+        # 🔵 現在の cwd を Select.value の初期値に設定 (FR-01)。
+        # 🟡 worktree 一覧に現在 cwd が含まれない場合 (例: cwd が worktree
+        # 配下のサブディレクトリ) は値設定をスキップし allow_blank に任せる。
+        current_value = str(self._cwd.resolve())
+        if any(value == current_value for _label, value in options):
+            select.value = current_value
+        select.display = True
 
         # 🔵 PRD §5.3.2: 更新ファイル一覧を OptionList に詰め直す。
         # 🟡 長パスを折り返さず横スクロールで見せるため Text(no_wrap=True) を使う。
@@ -229,3 +282,26 @@ class GitInfoPanel(Vertical):
         if option_id is None:
             return
         self.post_message(self.FileChosen(Path(option_id)))
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        # 🔵 FR-03: ヘッダ Select の変更のみ反応する。
+        # - `event.select.id == "git-header-select"` で OptionList 等の他
+        #   Select.Changed と分離する (現状他に Select は無いが防御的に判定)。
+        # - `event.value is Select.BLANK` (allow_blank=True プレースホルダ) を弾く。
+        # - 現在 `_cwd` と同じ値ならノイズなので post しない。
+        # - `select.prevent(Select.Changed)` ブロック内では Textual が Changed
+        #   自体を抑制するため、本ハンドラには到達しない (=呼び出し側で安全に
+        #   ロールバック可能)。
+        if event.select.id != "git-header-select":
+            return
+        if event.value is Select.BLANK:
+            return
+        new_value = str(event.value)
+        if new_value == str(self._cwd):
+            return
+        self.post_message(
+            self.WorktreeChanged(
+                new_path=Path(new_value),
+                old_path=self._cwd,
+            )
+        )

@@ -53,9 +53,38 @@ class AnnotatedTextArea(TextArea):
     # 後続タスクで render_line から参照される。
     changed_lines: reactive[dict[int, ChangeKind]] = reactive(dict, init=False)
 
+    # 🔵 Intent: アプリのダーク/ライト切替で連動させるシンタックステーマ。
+    # 既定は ``vscode_dark`` (アプリ既定が ``textual-dark`` のため)。
+    _DARK_SYNTAX_THEME: str = "vscode_dark"
+    _LIGHT_SYNTAX_THEME: str = "github_light"
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._register_extra_languages()
+
+    def on_mount(self) -> None:
+        # 🔵 Intent: TextArea の ``theme`` 既定 ``'css'`` だとハイライト用 CSS
+        #    クラス未定義の本プロジェクトでは一色表示になる。アプリ起動直後と
+        #    テーマ切替時にシンタックステーマを反映する。
+        self._sync_syntax_theme()
+        # 🟡 Intent: App.theme reactive を watch し、ダーク/ライト切替に追従。
+        try:
+            self.watch(self.app, "theme", self._on_app_theme_change)
+        except Exception:
+            # 🔴 watch 登録失敗時は初期適用のみで続行 (UI を壊さない)。
+            return
+
+    def _on_app_theme_change(self, _old: str, _new: str) -> None:
+        self._sync_syntax_theme()
+
+    def _sync_syntax_theme(self) -> None:
+        try:
+            is_dark = bool(self.app.current_theme.dark)
+        except Exception:
+            is_dark = True
+        target = self._DARK_SYNTAX_THEME if is_dark else self._LIGHT_SYNTAX_THEME
+        if target in self.available_themes and self.theme != target:
+            self.theme = target
 
     def _register_extra_languages(self) -> None:
         """🔵 tree-sitter-typescript / ruby を register_language する。

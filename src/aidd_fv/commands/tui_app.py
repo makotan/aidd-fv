@@ -65,6 +65,7 @@ class TuiApp(App[None]):
     """🔵 Header/Footer/3 ペイン構造を持つ TUI のメイン App クラス."""
 
     CSS_PATH = "tui_app.tcss"
+    TITLE = "aidd-fv"
     DIFF_EXCERPT_MAX_LINES: int = 2000  # 🟡 AI トークン爆発を抑える上限。
     _SAVE_DEBOUNCE_SEC: float = 0.5  # 🔵 PRD FR-004: 500ms debounce。
 
@@ -76,6 +77,7 @@ class TuiApp(App[None]):
         Binding("ctrl+a", "ai_palette", "AI palette"),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+b", "toggle_right_pane", "Right pane"),
+        Binding("H", "toggle_hidden", "Toggle hidden"),
         Binding(HELP_KEY, "show_help", "Help"),
     ]
 
@@ -108,6 +110,9 @@ class TuiApp(App[None]):
         # 🔵 タスク004: on_mount でロードした AppConfig を保持し、
         # 非表示中の right_width 退避ソースとして用いる。
         self._loaded_cfg: AppConfig | None = None
+        # 🟡 タスク008: dirty 時 "save" 選択 → Saved Message 受信で
+        # _apply_worktree_switch を連鎖させるための pending パス。
+        self._pending_switch_path: Path | None = None
 
     def compose(self) -> ComposeResult:
         yield from build_main_layout(
@@ -312,6 +317,10 @@ class TuiApp(App[None]):
         if (panel := self._try_query(GitInfoPanel)) is not None:
             panel.refresh_status()
             self._refresh_tree_git_status()
+        # 🟡 タスク008: "save" 経由の worktree 切替連鎖。
+        if (target := self._pending_switch_path) is not None:
+            self._pending_switch_path = None
+            self._apply_worktree_switch(target)
 
     def on_git_info_panel_file_chosen(self, event: GitInfoPanel.FileChosen) -> None:
         # 🔵 FR-07 / PRD §5.3.5: GitInfoPanel の OptionList で選択されたファイルを
@@ -324,6 +333,27 @@ class TuiApp(App[None]):
     def _refresh_tree_git_status(self) -> None:
         if (tree := self._try_query(_ExplorerTree)) is not None:
             tree.refresh_git_status()
+
+    def _apply_worktree_switch(self, new_path: Path) -> None:
+        """🔵 PRD FR-05: 新 root で TUI 全体をリロード (実体は委譲先参照)。"""
+        # 🔵 タスク006/008: 行数肥大を抑えるためロジックは tui_worktree_switch に委譲。
+        from aidd_fv.commands import tui_worktree_switch as _wts
+
+        _wts.apply_worktree_switch(self, new_path)
+
+    def on_git_info_panel_worktree_changed(
+        self, event: GitInfoPanel.WorktreeChanged
+    ) -> None:
+        """🔵 PRD FR-04: worktree 切替要求の受け口 (詳細は委譲先参照)。"""
+        from aidd_fv.commands import tui_worktree_switch as _wts
+
+        _wts.handle_worktree_changed(self, event)
+
+    def _rollback_select(self, old_path: Path) -> None:
+        """🔵 PRD §8.1: Select.value を二重 Changed なしで old_path に戻す。"""
+        from aidd_fv.commands import tui_worktree_switch as _wts
+
+        _wts.rollback_select(self, old_path)
 
     def action_external_editor(self) -> None:
         # 🔵 FR-105/106: `e` で $EDITOR を suspend 起動し、終了後 reload する。
@@ -341,6 +371,20 @@ class TuiApp(App[None]):
 
     def _notify_error(self, msg: str) -> None:
         notify_error(self, msg)
+
+    def action_toggle_hidden(self) -> None:
+        # 🔵 Intent: 実行中に dotfile 表示を切り替える。Tree が無い compose 直後等は
+        # bell を鳴らさず静かに return する（Help などの ModalScreen 上から押された
+        # 場合の保険）。
+        tree = self._try_query(_ExplorerTree)
+        if tree is None:
+            return
+        self._show_hidden = not self._show_hidden
+        tree.set_show_hidden(self._show_hidden)
+        self.notify(
+            f"隠しファイル: {'表示' if self._show_hidden else '非表示'}",
+            timeout=2,
+        )
 
     def action_show_help(self) -> None:
         # 🔵 PRD F-01: `?` で HelpScreen を push。

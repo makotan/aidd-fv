@@ -9,11 +9,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from rich.text import Text
-from textual.widgets import OptionList, Static
+from textual.widgets import OptionList, Select, Static
 
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
-from aidd_fv.services.git_info import ChangedFile, NotAGitRepoError
+from aidd_fv.services.git_info import ChangedFile, NotAGitRepoError, Worktree
 
 
 class _FakeGitInfo:
@@ -61,9 +61,25 @@ class _FakeFileIO:
 
 
 def _header_text(panel: GitInfoPanel) -> str:
-    header = panel.query_one("#git-header", Static)
-    r = getattr(header, "_Static__content", None)
-    return r.plain if isinstance(r, Text) else str(r)
+    """🔵 TASK-003 後: 非 git 時は Static の文字列、git 時は Select の選択中
+    label を返すヘルパ。テストの呼び出し側に合わせて切り替える。"""
+    static = panel.query_one("#git-header-static", Static)
+    if static.display:
+        r = getattr(static, "_Static__content", None)
+        return r.plain if isinstance(r, Text) else str(r)
+    select = panel.query_one("#git-header-select", Select)
+    for prompt, value in select._options:
+        if isinstance(value, str) and value == select.value:
+            return prompt.plain if isinstance(prompt, Text) else str(prompt)
+    # Select に該当値がない場合 (allow_blank): 空文字。
+    return ""
+
+
+def _patch_worktrees(monkeypatch, items: list[Worktree]) -> None:
+    monkeypatch.setattr(
+        "aidd_fv.commands.widgets.git_info_panel.list_worktrees",
+        lambda cwd: items,
+    )
 
 
 def _option_labels(panel: GitInfoPanel) -> list[str]:
@@ -105,9 +121,22 @@ def _make_app(tmp_path: Path, git) -> TuiApp:
 
 
 async def test_main_worktree_icon(tmp_path: Path, monkeypatch) -> None:
-    """🔵 FR-09: main worktree でヘッダに `🌿 <branch>` が出る。"""
+    """🔵 FR-09 / FR-01: main worktree で Select の選択中ラベルが
+    `🌿 <branch>` になる。"""
     _patch_worktree_kind(monkeypatch, "main")
     _patch_list_changed_files(monkeypatch, [])
+    _patch_worktrees(
+        monkeypatch,
+        [
+            Worktree(
+                path=tmp_path.resolve(),
+                branch="trunk",
+                is_detached=False,
+                is_main=True,
+                head="aaaaaaa",
+            )
+        ],
+    )
     app = _make_app(tmp_path, _FakeGitInfo(branch="trunk"))
     async with app.run_test() as pilot:
         panel = pilot.app.query_one(GitInfoPanel)
@@ -116,9 +145,22 @@ async def test_main_worktree_icon(tmp_path: Path, monkeypatch) -> None:
 
 
 async def test_linked_worktree_icon(tmp_path: Path, monkeypatch) -> None:
-    """🔵 FR-09: linked worktree でヘッダに `🌴 <branch>` が出る。"""
+    """🔵 FR-09 / FR-01: linked worktree で Select の選択中ラベルが
+    `🌴 <branch>` になる。"""
     _patch_worktree_kind(monkeypatch, "linked")
     _patch_list_changed_files(monkeypatch, [])
+    _patch_worktrees(
+        monkeypatch,
+        [
+            Worktree(
+                path=tmp_path.resolve(),
+                branch="feature/x",
+                is_detached=False,
+                is_main=False,
+                head="bbbbbbb",
+            )
+        ],
+    )
     app = _make_app(tmp_path, _FakeGitInfo(branch="feature/x"))
     async with app.run_test() as pilot:
         panel = pilot.app.query_one(GitInfoPanel)

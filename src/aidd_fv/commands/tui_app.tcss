@@ -1,5 +1,12 @@
 /* TASK-006: minimal layout for the 3-pane skeleton. */
 
+/* 🟡 Header タイトルを左寄せにし、左端アイコン (HeaderIcon, dock:left width:8)
+   との間に 1 文字の余白を入れて配置する。 */
+HeaderTitle {
+    content-align: left middle;
+    padding-left: 1;
+}
+
 #tree {
     border: solid $primary;
 }

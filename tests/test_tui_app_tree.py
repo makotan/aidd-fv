@@ -44,6 +44,43 @@ def test_explorer_tree_filter_includes_dotfiles_when_hidden_true(
     assert ".hidden_file" in names
 
 
+def test_explorer_tree_set_show_hidden_toggles_filter(tmp_path: Path) -> None:
+    # 🔵 Intent: set_show_hidden() でフラグが切り替わり、filter_paths が新しい値に
+    # 従うことを単体検証する。reload() は実 widget が必要なため別の async テストで。
+    tree = _ExplorerTree(str(tmp_path), show_hidden=False, id="tree")
+    assert tree._show_hidden is False
+    # 同値再代入は no-op（reload を呼ばない設計、ここでは挙動だけ確認）
+    tree.set_show_hidden(False)
+    assert tree._show_hidden is False
+    # True 切替後は filter_paths が dotfile を除外しなくなる
+    tree._show_hidden = True
+    (tmp_path / ".secret").write_text("x")
+    (tmp_path / "visible.txt").write_text("y")
+    names = {p.name for p in tree.filter_paths(list(tmp_path.iterdir()))}
+    assert ".secret" in names
+    assert "visible.txt" in names
+
+
+async def test_action_toggle_hidden_flips_show_hidden(tmp_path: Path) -> None:
+    # 🔵 Intent: H キー押下相当の action_toggle_hidden で _show_hidden が反転し
+    # _ExplorerTree 側のフラグも追従することを検証する。
+    (tmp_path / ".secret").write_text("x")
+    (tmp_path / "visible.txt").write_text("y")
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test() as pilot:
+        tree = pilot.app.query_one("#tree", _ExplorerTree)
+        assert tree._show_hidden is False
+        assert app._show_hidden is False
+        app.action_toggle_hidden()
+        await pilot.pause()
+        assert app._show_hidden is True
+        assert tree._show_hidden is True
+        app.action_toggle_hidden()
+        await pilot.pause()
+        assert app._show_hidden is False
+        assert tree._show_hidden is False
+
+
 async def test_file_selected_updates_current_path(tmp_path: Path) -> None:
     # 🔵 Intent: DirectoryTree.FileSelected イベントを直接ハンドラに渡し、
     # current_path が更新されることを検証する。

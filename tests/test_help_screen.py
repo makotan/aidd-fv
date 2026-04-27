@@ -394,6 +394,24 @@ async def test_help_screen_size_is_modal(tmp_path: Path) -> None:
         assert tabbed.size.height > 20
 
 
+async def test_help_screen_shows_worktree_switch_note(tmp_path: Path) -> None:
+    """🔵 PRD §11.2: GitInfoPanel セクションにヘッダのプルダウンによる
+    worktree 切替の説明が含まれること。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("question_mark")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, HelpScreen)
+        notes = list(screen.query("Label.help-note"))
+        joined = "\n".join(str(label.render()) for label in notes)
+        # 「ヘッダのプルダウン」または「worktree」 が説明文に含まれる
+        assert "プルダウン" in joined or "worktree" in joined
+        # 切替に関する文言があること
+        assert "切替" in joined or "切り替" in joined
+
+
 async def test_static_widgets_present_for_each_section(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     async with app.run_test() as pilot:

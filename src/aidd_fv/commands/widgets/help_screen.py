@@ -133,6 +133,14 @@ class HelpScreen(ModalScreen[None]):
                 classes="help-note",
             )
         )
+        body.mount(
+            Label(
+                "  ヘッダのプルダウン: 現在の git worktree を選択して TUI の"
+                "作業ルートを切替。未保存変更がある場合は破棄/キャンセル/"
+                "保存して切替を確認。",
+                classes="help-note",
+            )
+        )
         for title, rows in self._collect_sections():
             body.mount(Static(f"## {title}", classes="help-section-heading"))
             if not rows:
