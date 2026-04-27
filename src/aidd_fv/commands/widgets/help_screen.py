@@ -118,6 +118,21 @@ class HelpScreen(ModalScreen[None]):
     def on_mount(self) -> None:
         # 🔵 PRD §5.2: セクション動的描画。
         body = self.query_one("#help-shortcuts-body", VerticalScroll)
+        # 🔵 PRD §5.4.4: GitInfoPanel のユーザ可視機能
+        body.mount(Static("## GitInfoPanel", classes="help-notes-heading"))
+        body.mount(
+            Label(
+                "  右上の更新ファイル一覧で Enter / クリックすると中央ペインで"
+                "開き、Tree が該当ノードまで自動展開される",
+                classes="help-note",
+            )
+        )
+        body.mount(
+            Label(
+                "  main worktree は 🌿 / linked worktree は 🌴 でヘッダに表示される",
+                classes="help-note",
+            )
+        )
         for title, rows in self._collect_sections():
             body.mount(Static(f"## {title}", classes="help-section-heading"))
             if not rows:

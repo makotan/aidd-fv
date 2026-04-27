@@ -133,3 +133,95 @@ class _ExplorerTree(DirectoryTree):
             git_style = self.get_component_rich_style(class_name)
             text.stylize(git_style)
         return text
+
+    def reveal_path(self, path: Path) -> None:
+        """🟡 Intent: PRD §5.3.4 / FR-08。
+
+        指定パスまで Tree を段階展開し、最終ノードを `select_node` する。
+        ルート → 子方向に祖先を順に列挙し、各段階で `expand()` → 子の線形検索を
+        行う best-effort 実装。途中でノードが見つからなければ静かに return する。
+
+        DirectoryTree の子ノードロードはイベントループに乗って遅延されるため、
+        各祖先について 1 ステップずつ進めて未ロード時は `call_after_refresh`
+        で次のステップを再スケジュールする。最終的に target に到達したら
+        `select_node` して終了。途中で見つからなければ静かに諦める。
+
+        制約:
+          - Textual 公開 API (`expand` / `select_node` / `TreeNode.children`
+            / `call_after_refresh`) のみ使用。
+          - 内部 `_paths_to_nodes` 等の private state には触らない。
+        """
+        try:
+            target = path.resolve()
+        except OSError:
+            return
+        try:
+            rel = target.relative_to(self._root_resolved)
+        except ValueError:
+            return  # root 配下でないパス
+        # parts が空（target == root）の場合はそのまま root を select する。
+        if not rel.parts:
+            try:
+                self.select_node(self.root)
+            except Exception:
+                return
+            return
+        # 各祖先について最大 _REVEAL_MAX_RETRIES 回リトライしながら段階的に進む。
+        self._reveal_step(self.root, self._root_resolved, list(rel.parts), 0)
+
+    # 同一ステップでのリトライ上限 (best-effort・無限ループ防止)。
+    _REVEAL_MAX_RETRIES: ClassVar[int] = 8
+
+    def _reveal_step(
+        self,
+        node: TreeNode[DirEntry],
+        cur: Path,
+        remaining: list[str],
+        retries: int,
+    ) -> None:
+        # 🟡 1 ステップだけ進めて未ロード子があれば次フレームに再スケジュール。
+        if not remaining:
+            try:
+                self.select_node(node)
+            except Exception:
+                return
+            return
+        try:
+            node.expand()
+        except Exception:
+            return
+        next_part = remaining[0]
+        next_path = cur / next_part
+        child = self._find_child_node(node, next_path)
+        if child is not None:
+            # 既に子ノードが揃っているケース → 同フレームで継続。
+            self._reveal_step(child, next_path, remaining[1:], 0)
+            return
+        if retries >= self._REVEAL_MAX_RETRIES:
+            return  # 🟡 best-effort で諦める。
+        # 🟡 子ノードがまだロードされていない可能性 → 次フレームに再試行。
+        # `call_after_refresh` は通常のレンダリング後に呼ばれるため、
+        # DirectoryTree の `_loader` worker による `_populate_node` が
+        # その間に進む想定。
+        try:
+            self.call_after_refresh(
+                self._reveal_step, node, cur, remaining, retries + 1
+            )
+        except Exception:
+            return
+
+    def _find_child_node(
+        self, node: TreeNode[DirEntry], target: Path
+    ) -> TreeNode[DirEntry] | None:
+        # 🟡 Intent: reveal_path のヘルパ。`node.children` を線形検索し、
+        # `child.data.path` を Path 化して target と比較する。
+        for child in node.children:
+            if child.data is None:
+                continue
+            try:
+                child_path = Path(child.data.path).resolve()
+            except OSError:
+                continue
+            if child_path == target:
+                return child
+        return None

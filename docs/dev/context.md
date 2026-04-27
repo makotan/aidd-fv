@@ -99,7 +99,7 @@ project-root/
 | TUI App | `src/aidd_fv/commands/tui_app.py` | TuiApp 本体（Textual / 3 ペインレイアウト） 🔵 |
 | Splitter Widget | `src/aidd_fv/commands/widgets/splitter.py` | ペイン境界のドラッグリサイズ widget（tree↔view, view↔right） 🔵 |
 | AppHeader Widget | `src/aidd_fv/commands/widgets/app_header.py` | TUI ヘッダ。右ペイン開閉トグルボタン `#toggle-right` を持つ 🔵 |
-| Config Service | `src/aidd_fv/services/config.py` | `AppConfig` (frozen dataclass) + `load_config`/`save_config` (YAML, atomic via os.replace) + `compute_initial_widths`/`clamp_widths` 幅計算ヘルパ 🔵 |
+| Config Service | `src/aidd_fv/services/config.py` | `AppConfig` (frozen dataclass: `version`, `tree_width`, `right_width`, `right_visible`, `theme: str \| None`) + `load_config`/`save_config` (YAML, atomic via os.replace) + `compute_initial_widths`/`clamp_widths` 幅計算ヘルパ。`theme` はトップレベルキーで v1 後方互換（欠落=None=Textual 既定、不正値は警告 + None フォールバック、None 時は YAML から省略） 🔵 |
 | Tests | `tests/test_cli.py` | CLI スモークテスト 🟡 |
 | Project Config | `pyproject.toml` | 依存・スクリプト・ツール設定 🟡 |
 

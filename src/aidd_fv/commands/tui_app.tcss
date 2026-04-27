@@ -25,6 +25,17 @@ Splitter:hover {
     border: solid $primary;
 }
 
+/* 🔵 PRD §5.4.4 */
+#git-header {
+    height: 2;        /* アイコン + branch 1 行 + 区切り */
+    padding: 0 1;
+}
+
+#git-list {
+    height: 1fr;
+    overflow-x: auto;
+}
+
 #ai {
     height: 1fr;
     border: solid $primary;
@@ -101,4 +112,14 @@ HelpScreen .help-row {
 
 HelpScreen .help-empty {
     color: $text-muted;
+}
+
+HelpScreen .help-notes-heading {
+    margin: 1 0 0 0;
+    color: $accent;
+    text-style: bold;
+}
+
+HelpScreen .help-note {
+    height: 1;
 }

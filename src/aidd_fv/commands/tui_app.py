@@ -146,6 +146,16 @@ class TuiApp(App[None]):
             # 🟡 非表示起動時も再表示時の復元値として right_w を保持しておく。
             self._last_right_width = right_w
         self._update_header_button_label()
+        # 🔵 タスク004: cfg.theme が保存されていれば Textual reactive に反映する。
+        # Textual が知らないテーマ名で InvalidThemeError 等が飛ぶ可能性があるため
+        # try/except で防御し、失敗時は警告のみ出して TUI 起動は継続する。
+        # 🟡 _loaded_cfg.theme は cfg.theme のまま維持し、ユーザが有効なテーマを
+        # 選び直すまで yaml 内の不正値を勝手に上書きしないようにする。
+        if cfg.theme is not None:
+            try:
+                self.theme = cfg.theme  # 🔵 Textual reactive
+            except Exception as exc:  # 🔵 不正テーマ名を防御
+                self._notify_error(f"theme 復元失敗: {exc}")
         if warnings:
             self._notify_error("; ".join(warnings))
         self._refresh_tree_git_status()
@@ -162,12 +172,54 @@ class TuiApp(App[None]):
             right_w = self.query_one("#right").size.width
         else:
             right_w = self._resolved_right_width()
-        self._pending_config = AppConfig(
-            version=CURRENT_VERSION,
+        # 🟡 タスク005: ヘルパ経由で theme=self.theme が必ず含まれるようにする。
+        self._pending_config = self._make_pending_config(
             tree_width=tree_w,
             right_width=right_w,
             right_visible=self._right_visible,
         )
+        self._restart_save_timer()
+
+    def _make_pending_config(
+        self,
+        *,
+        tree_width: int | None,
+        right_width: int | None,
+        right_visible: bool,
+    ) -> AppConfig:
+        """🟡 タスク005: 全 save トリガー共通の AppConfig 構築ヘルパ。
+
+        theme は常に self.theme を採用し、splitter / トグル等どの保存トリガーから
+        でも yaml の `theme` キーが消えないようにする。
+        """
+        return AppConfig(
+            version=CURRENT_VERSION,
+            tree_width=tree_width,
+            right_width=right_width,
+            right_visible=right_visible,
+            theme=self.theme,
+        )
+
+    def watch_theme(self, old: str, new: str) -> None:
+        """🔵 タスク005: Textual reactive。テーマ変更を debounce save に乗せる。
+
+        - 同値再代入は no-op（on_mount での self.theme = cfg.theme が即時に
+          watch_theme を発火させ、起動直後に同値で save が走る現象を回避）。
+        - base = _pending_config or _loaded_cfg を起点に theme=new を replace。
+        - 両方 None の compose 直後等では theme を含む最小 AppConfig を保険として構築。
+        """
+        if old == new:
+            return
+        base = self._pending_config or self._loaded_cfg
+        if base is None:
+            base = AppConfig(
+                version=CURRENT_VERSION,
+                tree_width=None,
+                right_width=None,
+                right_visible=self._right_visible,
+                theme=new,
+            )
+        self._pending_config = dataclasses.replace(base, theme=new)
         self._restart_save_timer()
 
     def _resolved_right_width(self) -> int:
@@ -233,6 +285,13 @@ class TuiApp(App[None]):
     def watch_current_path(self, old: Path | None, new: Path | None) -> None:
         if new is None:
             return
+        # 🔵 Bug fix: porcelain は untracked dir / submodule をディレクトリ
+        # パスとして報告するため、ChangedFile 経路や外部呼び出しでディレクトリ
+        # が current_path に入ることがある。FileViewPane.load_file は
+        # `open(path, "rb")` で IsADirectoryError を起こすため、ここで
+        # 防御的に弾く (UI には何も表示せず bell も鳴らさない)。
+        if new.is_dir():
+            return
         if (pane := self._try_query(FileViewPane)) is not None:
             pane.load_file(new)
 
@@ -253,6 +312,14 @@ class TuiApp(App[None]):
         if (panel := self._try_query(GitInfoPanel)) is not None:
             panel.refresh_status()
             self._refresh_tree_git_status()
+
+    def on_git_info_panel_file_chosen(self, event: GitInfoPanel.FileChosen) -> None:
+        # 🔵 FR-07 / PRD §5.3.5: GitInfoPanel の OptionList で選択されたファイルを
+        # (1) current_path に反映 → reactive 経由で FileViewPane が load_file,
+        # (2) _ExplorerTree.reveal_path で左 Tree を当該パスへ同期する。
+        self.current_path = event.path
+        if (tree := self._try_query(_ExplorerTree)) is not None:
+            tree.reveal_path(event.path)
 
     def _refresh_tree_git_status(self) -> None:
         if (tree := self._try_query(_ExplorerTree)) is not None:
@@ -386,11 +453,13 @@ class TuiApp(App[None]):
         """
         base = self._pending_config or self._loaded_cfg
         if base is None:
+            # 🟡 タスク005: base が None でも theme が消えないよう self.theme を反映。
             base = AppConfig(
                 version=CURRENT_VERSION,
                 tree_width=None,
                 right_width=None,
                 right_visible=self._right_visible,
+                theme=self.theme,
             )
         self._pending_config = dataclasses.replace(
             base, right_visible=self._right_visible

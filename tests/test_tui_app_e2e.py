@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+import yaml
 from rich.text import Text
 from textual.widgets import Button, RichLog, TextArea
 
@@ -35,8 +37,11 @@ async def _wait_for(
 
 
 def _git_panel_text(panel: GitInfoPanel) -> str:
-    """🔵 Static の name-mangled `_Static__content` を文字列化する."""
-    r = getattr(panel, "_Static__content", None)
+    """🔵 GitInfoPanel (Vertical) のヘッダ Static の中身を文字列化する."""
+    from textual.widgets import Static
+
+    header = panel.query_one("#git-header", Static)
+    r = getattr(header, "_Static__content", None)
     if isinstance(r, Text):
         return r.plain
     return str(r)
@@ -236,3 +241,77 @@ async def test_startup_to_first_chat_under_5s(
         await _wait_for(pilot, lambda: len(fake_ai_agent.chat_calls) >= 1)
     elapsed = time.perf_counter() - start
     assert elapsed < 5.0, f"startup-to-chat took {elapsed:.2f}s (>5s)"
+
+
+# ---------------------------------------------------------------------------
+# Task 004: on_mount での theme 復元と不正値防御
+# ---------------------------------------------------------------------------
+
+
+def _write_theme_config(xdg_root: Path, theme: str | None) -> Path:
+    """🔵 XDG_CONFIG_HOME 配下に theme 入り config.yaml を書く. None ならキー省略."""
+    cfg_dir = xdg_root / "aidd-fv"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = cfg_dir / "config.yaml"
+    payload: dict[str, Any] = {
+        "version": 1,
+        "panes": {
+            "tree_width": 30,
+            "right_width": 25,
+            "right_visible": True,
+        },
+    }
+    if theme is not None:
+        payload["theme"] = theme
+    cfg_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    return cfg_path
+
+
+@pytest.fixture
+def isolated_xdg_e2e(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    return tmp_path
+
+
+async def test_on_mount_restores_saved_theme(
+    isolated_xdg_e2e: Path, tmp_path: Path
+) -> None:
+    """🔵 config.yaml に theme: nord があれば起動後に self.theme = 'nord'."""
+    _write_theme_config(isolated_xdg_e2e, "nord")
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        assert pilot.app.theme == "nord"
+        # _loaded_cfg にも theme が継承されている
+        assert pilot.app._loaded_cfg is not None
+        assert pilot.app._loaded_cfg.theme == "nord"
+
+
+async def test_on_mount_keeps_default_theme_when_none(
+    isolated_xdg_e2e: Path, tmp_path: Path
+) -> None:
+    """🔵 cfg.theme is None のとき self.theme は Textual 既定 (textual-dark)."""
+    # config.yaml 自体を書かない (= theme is None)
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        # Textual 既定テーマが維持される
+        assert pilot.app.theme == "textual-dark"
+        assert pilot.app._loaded_cfg is not None
+        assert pilot.app._loaded_cfg.theme is None
+
+
+async def test_on_mount_invalid_theme_does_not_crash(
+    isolated_xdg_e2e: Path, tmp_path: Path
+) -> None:
+    """🔵 不正テーマ名でも TUI 起動成功 + _loaded_cfg.theme は不正値のまま保持."""
+    bad = "this-theme-does-not-exist"
+    _write_theme_config(isolated_xdg_e2e, bad)
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        # クラッシュせず起動できている (= self.theme は既定値のまま)
+        assert pilot.app.theme == "textual-dark"
+        # _loaded_cfg.theme は不正値のまま保持 (上書きしない)
+        assert pilot.app._loaded_cfg is not None
+        assert pilot.app._loaded_cfg.theme == bad

@@ -11,23 +11,43 @@ import subprocess
 from pathlib import Path
 
 from rich.text import Text
-from textual.widgets import TabbedContent, TextArea
+from textual.widgets import OptionList, Static, TabbedContent, TextArea
 
 from aidd_fv.commands.tui_app import TuiApp
 from aidd_fv.commands.widgets.diff_view import DiffView
 from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
 from aidd_fv.services.file_io import FileContent
-from aidd_fv.services.git_info import DiffScope, GitStatus, NotAGitRepoError
+from aidd_fv.services.git_info import (
+    ChangedFile,
+    DiffScope,
+    GitStatus,
+    NotAGitRepoError,
+)
 
 
 def _renderable_text(panel: GitInfoPanel) -> str:
-    """🔵 Intent: Static の元コンテンツ (name-mangled `_Static__content`) を
+    """🔵 Intent: Vertical 化された GitInfoPanel のヘッダ Static の中身を
     文字列で取り出す。Text の場合は .plain を返す。"""
-    r = getattr(panel, "_Static__content", None)
+    header = panel.query_one("#git-header", Static)
+    r = getattr(header, "_Static__content", None)
     if isinstance(r, Text):
         return r.plain
     return str(r)
+
+
+def _option_labels(panel: GitInfoPanel) -> list[str]:
+    """🔵 Intent: OptionList の各 option のラベルを文字列化したリストを返す。"""
+    option_list = panel.query_one("#git-list", OptionList)
+    labels: list[str] = []
+    for i in range(option_list.option_count):
+        opt = option_list.get_option_at_index(i)
+        prompt = opt.prompt
+        if isinstance(prompt, Text):
+            labels.append(prompt.plain)
+        else:
+            labels.append(str(prompt))
+    return labels
 
 
 def _diff_renderable(pane: FileViewPane):
@@ -136,9 +156,27 @@ def _make_content(path: Path, text: str, newline: str = "\n") -> FileContent:
 # GitInfoPanel rendering
 
 
+def _patch_worktree_kind(monkeypatch, kind: str | None) -> None:
+    """🔵 widget モジュール内の get_worktree_kind を monkeypatch する。"""
+    monkeypatch.setattr(
+        "aidd_fv.commands.widgets.git_info_panel.get_worktree_kind",
+        lambda cwd: kind,
+    )
+
+
+def _patch_list_changed_files(monkeypatch, files: list[ChangedFile]) -> None:
+    """🔵 widget モジュール内の list_changed_files を monkeypatch する。"""
+    monkeypatch.setattr(
+        "aidd_fv.commands.widgets.git_info_panel.list_changed_files",
+        lambda cwd, root: files,
+    )
+
+
 async def test_panel_shows_branch_and_empty_status_clean_repo(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
+    _patch_worktree_kind(monkeypatch, "main")
+    _patch_list_changed_files(monkeypatch, [])
     git = FakeGitInfo(branch="main", status_short="")
     fio = FakeFileIO()
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
@@ -147,23 +185,16 @@ async def test_panel_shows_branch_and_empty_status_clean_repo(
         await pilot.pause()
         text = _renderable_text(panel)
         assert "main" in text
-        # status_short が空のときはブランチ行のみ
-        assert text.strip() == "main"
+        # 🔵 main worktree → 🌿 アイコン併記のヘッダ。
+        assert "\U0001f33f" in text
+        assert text.strip() == "\U0001f33f main"
 
 
-async def test_panel_includes_status_short_when_dirty(tmp_path: Path) -> None:
-    git = FakeGitInfo(branch="feature/x", status_short=" M file.txt")
-    fio = FakeFileIO()
-    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
-    async with app.run_test() as pilot:
-        panel = pilot.app.query_one(GitInfoPanel)
-        await pilot.pause()
-        text = _renderable_text(panel)
-        assert "feature/x" in text
-        assert " M file.txt" in text
-
-
-async def test_panel_shows_not_a_git_repo_for_non_git(tmp_path: Path) -> None:
+async def test_panel_shows_not_a_git_repo_for_non_git(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _patch_worktree_kind(monkeypatch, None)
+    _patch_list_changed_files(monkeypatch, [])
     git = FakeGitInfo(is_repo=False)
     fio = FakeFileIO()
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
@@ -172,22 +203,38 @@ async def test_panel_shows_not_a_git_repo_for_non_git(tmp_path: Path) -> None:
         await pilot.pause()
         text = _renderable_text(panel)
         assert "not a git repo" in text
+        # 🔵 非 git では OptionList は空かつ display=False。
+        option_list = panel.query_one("#git-list", OptionList)
+        assert option_list.option_count == 0
+        assert option_list.display is False
 
 
-async def test_ctrl_g_refreshes_status(tmp_path: Path) -> None:
+async def test_ctrl_g_refreshes_status(tmp_path: Path, monkeypatch) -> None:
+    _patch_worktree_kind(monkeypatch, "main")
+    _patch_list_changed_files(monkeypatch, [])
     git = FakeGitInfo(branch="main", status_short="")
     fio = FakeFileIO()
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
     async with app.run_test() as pilot:
         await pilot.pause()
-        before = len(git.get_status_calls)
+        # 🔵 NFR-06: ctrl+g で refresh_status 経由 → get_branch が呼ばれる。
+        # FakeGitInfo は get_branch / get_status の呼び出しをカウントしないため、
+        # is_repo_calls の代わりに get_status_calls を再利用するのではなく、
+        # get_branch 経由で例外を飛ばさないことを確認しつつ、新たに
+        # branch を変えてリフレッシュ後の表示が更新されることを確認する。
+        panel = pilot.app.query_one(GitInfoPanel)
+        text_before = _renderable_text(panel)
+        git._branch = "develop"
         await pilot.press("ctrl+g")
         await pilot.pause()
-        after = len(git.get_status_calls)
-        assert after > before
+        text_after = _renderable_text(panel)
+        assert text_before != text_after
+        assert "develop" in text_after
 
 
-async def test_save_triggers_git_panel_refresh(tmp_path: Path) -> None:
+async def test_save_triggers_git_panel_refresh(tmp_path: Path, monkeypatch) -> None:
+    _patch_worktree_kind(monkeypatch, "main")
+    _patch_list_changed_files(monkeypatch, [])
     target = tmp_path / "a.txt"
     target.write_text("hello")
     git = FakeGitInfo(branch="main", status_short="")
@@ -195,9 +242,11 @@ async def test_save_triggers_git_panel_refresh(tmp_path: Path) -> None:
     app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False, fio=fio, git=git)
     async with app.run_test() as pilot:
         pane = pilot.app.query_one(FileViewPane)
+        panel = pilot.app.query_one(GitInfoPanel)
         await pilot.pause()
-        before = len(git.get_status_calls)
-
+        # 🔵 save → Saved → GitInfoPanel.refresh_status 経由で表示が更新される
+        # ことを branch 変更で確認する。
+        git._branch = "post-save"
         pane.load_file(target)
         await pilot.pause()
         ta = pane.query_one("#text-area", TextArea)
@@ -205,10 +254,8 @@ async def test_save_triggers_git_panel_refresh(tmp_path: Path) -> None:
         await pilot.pause()
         await pilot.press("ctrl+s")
         await pilot.pause()
-        # 保存成功 -> Saved 発火 -> GitInfoPanel.refresh_status 経由で
-        # get_status が再度呼ばれる。
-        after = len(git.get_status_calls)
-        assert after > before
+        text = _renderable_text(panel)
+        assert "post-save" in text
 
 
 # ---------------------------------------------------------------------------
@@ -317,7 +364,7 @@ async def test_panel_with_real_git_repo(git_repo: Path) -> None:
 
 
 async def test_panel_with_real_git_repo_dirty_status(git_repo: Path) -> None:
-    """変更ファイルがあると status_short の `" M file.txt"` 形式が含まれる。"""
+    """🟡 TASK-004: 変更ファイルが OptionList に `M  file.txt` 形式で出る。"""
     # file.txt を変更してコミットなし状態にする
     (git_repo / "file.txt").write_text("changed\n")
     env = {
@@ -338,7 +385,10 @@ async def test_panel_with_real_git_repo_dirty_status(git_repo: Path) -> None:
     async with app.run_test() as pilot:
         panel = pilot.app.query_one(GitInfoPanel)
         await pilot.pause()
+        # 🔵 ヘッダは branch のみ。
         text = _renderable_text(panel)
         assert "main" in text
-        assert "file.txt" in text
-        assert "M" in text
+        # 🔵 OptionList に file.txt の行が並ぶ (symbol は "M ")。
+        labels = _option_labels(panel)
+        assert any("file.txt" in label for label in labels)
+        assert any("M" in label for label in labels)

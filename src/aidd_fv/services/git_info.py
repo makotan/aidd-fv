@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -77,6 +78,52 @@ class GitStatus:
 
     branch: str
     status_short: str
+
+
+# 🔵 PRD §5.2.2 / FR-03: StatusCode → 表示記号 (2 文字幅) のテーブル。
+# UI 層 (GitInfoPanel) からは値を直接参照する。
+STATUS_DISPLAY_SYMBOL: dict[StatusCode, str] = {
+    "modified": "M ",
+    "staged": "A ",
+    "deleted": "D ",
+    "renamed": "R ",
+    "untracked": "??",
+    "conflict": "UU",
+}
+
+# 🔵 PRD §5.2 — ステータス記号の色 + bold フラグ。
+# tui_app.tcss:78-83 の `directory-tree--git-*` と同じ HEX を採用する。
+STATUS_CODE_COLOR: dict[StatusCode, tuple[str, bool]] = {
+    "modified": ("#F9E2AF", False),
+    "staged": ("#89B4FA", False),
+    "deleted": ("#F38BA8", False),
+    "renamed": ("#CBA6F7", False),
+    "untracked": ("#A6E3A1", False),
+    "conflict": ("#EBA0AC", True),
+}
+
+# 🔵 PRD §5.2.3: UI 層が直接参照する worktree アイコン定数。
+WORKTREE_ICON_MAIN: str = "\U0001f33f"  # 🌿
+WORKTREE_ICON_LINKED: str = "\U0001f334"  # 🌴
+
+# 🔵 PRD §5.2.3: get_worktree_kind の戻り値型。
+WorktreeKind = Literal["main", "linked"]
+
+
+@dataclass(frozen=True)
+class ChangedFile:
+    """🔵 PRD §5.2.1: list_changed_files の要素型。
+
+    - abs_path: cwd 起点で resolve 済みの絶対パス
+    - rel_path: root からの POSIX 形式相対パス (表示用)
+    - code:     既存 StatusCode を再利用
+    - symbol:   STATUS_DISPLAY_SYMBOL[code] の値
+    """
+
+    abs_path: Path
+    rel_path: str
+    code: StatusCode
+    symbol: str
 
 
 class GitInfoService(Protocol):
@@ -264,6 +311,27 @@ def get_status_map(cwd: Path) -> dict[Path, StatusCode]:
     return _parse_porcelain_z(cwd, result.stdout)
 
 
+def get_worktree_kind(cwd: Path) -> Literal["main", "linked"] | None:
+    """🔵 PRD §5.3.1: cwd の worktree 種別 (main / linked) を返す純粋関数。
+
+    --git-dir と --git-common-dir を `(cwd / out).resolve()` で絶対化して比較。
+    NFR-07: 非 git / git 不在 / 空 stdout はすべて None を返す (例外を投げない)。
+    """
+    try:
+        gd = _run_git(cwd, ["rev-parse", "--git-dir"])
+        if gd.returncode != 0:
+            return None
+        cd = _run_git(cwd, ["rev-parse", "--git-common-dir"])
+        if cd.returncode != 0:
+            return None
+    except FileNotFoundError:
+        return None
+    gd_out, cd_out = gd.stdout.strip(), cd.stdout.strip()
+    if gd_out == "" or cd_out == "":
+        return None
+    return "main" if (cwd / gd_out).resolve() == (cwd / cd_out).resolve() else "linked"
+
+
 # 🔵 PRD §5.4: diff hunk 用の行ごと変更種別語彙。
 ChangeKind = Literal["added", "modified", "deleted"]
 
@@ -374,6 +442,87 @@ def get_changed_lines(
     if not result.stdout:
         return {}
     return _parse_diff_hunks(result.stdout)
+
+
+def list_changed_files(cwd: Path, root: Path) -> list[ChangedFile]:
+    """🔵 PRD §5.3.2: 更新ファイル一覧を表示用に整形する純粋関数。
+
+    実装:
+      1. get_status_map(cwd) を呼ぶ
+      2. 各 (abs_path, code) について root からの相対パスを計算
+         - root 配下でないものはスキップ (ValueError → continue)
+      3. abs_path が **ディレクトリ** の場合 (porcelain が `?? newdir/`
+         のように untracked dir を 1 行で報告する／submodule 等)、
+         配下のファイルを再帰的に列挙して個別 ChangedFile に展開する。
+         - status code は親ディレクトリと同じものを各ファイルへ伝播。
+         - シンボリックリンクは辿らない (循環防止)。
+         - 列挙時の OSError (権限等) は当該ディレクトリをスキップ。
+      4. STATUS_DISPLAY_SYMBOL[code] を symbol に詰める
+      5. rel_path (POSIX 形式) の文字列辞書順でソート
+
+    エラーハンドリング:
+      - get_status_map が空辞書 → 空 list
+      - ディレクトリ展開で配下ファイルが 0 件なら当該エントリは結果から除外
+        (空ディレクトリを開けない FileViewPane に渡さないようにするため)
+    """
+    status_map = get_status_map(cwd)
+    items: list[ChangedFile] = []
+    for abs_path, code in status_map.items():
+        try:
+            rel = abs_path.relative_to(root)
+        except ValueError:
+            # 🔵 root 配下でないパスはスキップ。
+            continue
+        if abs_path.is_dir():
+            # 🔵 Bug fix: untracked dir / submodule のように status_map の
+            # キーがディレクトリのケースを配下ファイルに展開する。
+            # 展開された各ファイルへ親の status code を伝播し、UI 上で
+            # クリックすると正しく load_file 可能なエントリだけを返す。
+            items.extend(_expand_dir_entry(abs_path, root, code))
+            continue
+        rel_path = rel.as_posix()
+        items.append(
+            ChangedFile(
+                abs_path=abs_path,
+                rel_path=rel_path,
+                code=code,
+                symbol=STATUS_DISPLAY_SYMBOL[code],
+            )
+        )
+    return sorted(items, key=lambda c: c.rel_path)
+
+
+def _expand_dir_entry(
+    dir_path: Path, root: Path, code: StatusCode
+) -> list[ChangedFile]:
+    """🔵 Bug fix: status_map の値がディレクトリのとき配下ファイルへ展開する。
+
+    - シンボリックリンクは辿らない (循環防止 / NFR-S1)。
+    - 列挙中の OSError (PermissionError 等) は無視し空リストを返す。
+    - root 配下でないファイルはスキップ。
+    """
+    out: list[ChangedFile] = []
+    try:
+        # rglob はシンボリックリンクを辿るため os.walk(followlinks=False)
+        # を使い、ループ防止と挙動の一貫性を確保する。
+        for dirpath, _dirnames, filenames in os.walk(dir_path, followlinks=False):
+            for name in filenames:
+                file_abs = (Path(dirpath) / name).resolve()
+                try:
+                    rel = file_abs.relative_to(root)
+                except ValueError:
+                    continue
+                out.append(
+                    ChangedFile(
+                        abs_path=file_abs,
+                        rel_path=rel.as_posix(),
+                        code=code,
+                        symbol=STATUS_DISPLAY_SYMBOL[code],
+                    )
+                )
+    except OSError:
+        return []
+    return out
 
 
 def compute_dirty_dirs(

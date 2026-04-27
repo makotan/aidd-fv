@@ -31,12 +31,14 @@ class AppConfig:
 
     tree_width / right_width が None の場合は「未保存=初期比率を使う」を意味する。
     🔵 right_visible はタスク001で追加。デフォルト True で後方互換維持。
+    🔵 theme はテーマ永続化タスク001で追加。None = Textual 既定テーマを使う。
     """
 
     version: int
     tree_width: int | None
     right_width: int | None
     right_visible: bool = True
+    theme: str | None = None
 
 
 def compute_initial_widths(
@@ -127,6 +129,8 @@ _WARN_VERSION_MISMATCH: str = "config.yaml version 不一致、既定値で起�
 _WARN_SCHEMA_INVALID: str = "config.yaml スキーマ不正、既定値で起動"
 _WARN_VALUE_CLAMPED: str = "config.yaml の値が下限を下回ったためクランプしました"
 _WARN_RIGHT_VISIBLE_INVALID: str = "panes.right_visible は bool である必要があります"
+# 🔵 タスク002: トップレベル theme が文字列でない場合の警告 (PRD §3.1.3)
+_WARN_THEME_INVALID: str = "config.yaml の theme は文字列である必要があります"
 
 # 🔵 ファイル無し / スキーマ不正時に返す既定 AppConfig (tree_width/right_width 未保存)
 _DEFAULT_CONFIG: AppConfig = AppConfig(
@@ -134,6 +138,7 @@ _DEFAULT_CONFIG: AppConfig = AppConfig(
     tree_width=None,
     right_width=None,
     right_visible=True,
+    theme=None,
 )
 
 
@@ -230,11 +235,27 @@ def load_config() -> tuple[AppConfig, list[str]]:
     # 🔵 タスク001: right_visible を厳格 bool で読む (キー欠落は True)
     right_visible = _read_right_visible(panes, warnings)
 
+    # 🔵 タスク002: トップレベル theme を str のみ採用。
+    #   - キー欠落 / None         → None, 警告なし
+    #   - isinstance(v, str)       → 採用 (空文字も str 扱い)
+    #   - bool/int/list/dict 等    → None + _WARN_THEME_INVALID
+    theme: str | None = None
+    if "theme" in data:
+        theme_value = data.get("theme")
+        if theme_value is None:
+            theme = None
+        elif isinstance(theme_value, str):
+            theme = theme_value
+        else:
+            warnings.append(_WARN_THEME_INVALID)
+            theme = None
+
     cfg = AppConfig(
         version=CURRENT_VERSION,
         tree_width=clamped_tree,
         right_width=clamped_right,
         right_visible=right_visible,
+        theme=theme,
     )
     return cfg, warnings
 
@@ -251,7 +272,7 @@ def save_config(cfg: AppConfig) -> None:
     parent.mkdir(parents=True, exist_ok=True)
 
     # 🔵 YAML スキーマ準拠で dump (sort_keys=False で版管理しやすい順序を維持)
-    payload = {
+    payload: dict[str, object] = {
         "version": cfg.version,
         "panes": {
             "tree_width": cfg.tree_width,
@@ -259,6 +280,10 @@ def save_config(cfg: AppConfig) -> None:
             "right_visible": cfg.right_visible,
         },
     }
+    # 🔵 タスク003: theme は None のときキー省略 (ユーザ YAML を綺麗に保つ)。
+    #   文字列 (空文字含む) のときのみトップレベルに `theme: <value>` を追加する。
+    if cfg.theme is not None:
+        payload["theme"] = cfg.theme
     serialized = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
 
     # 🔵 同ディレクトリの tempfile に書いてから os.replace で atomic rename

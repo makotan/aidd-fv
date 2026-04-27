@@ -199,3 +199,155 @@ async def test_left_splitter_resize_during_invisible_uses_loaded_right_width(
         assert cfg.right_visible is False
         # 非表示中なので right_width は size.width=0 ではなく loaded 値を採用
         assert cfg.right_width == 25
+
+
+# ---------------------------------------------------------------------------
+# Task 005: watch_theme と _make_pending_config ヘルパ
+# ---------------------------------------------------------------------------
+
+
+async def test_theme_change_persists_after_debounce(
+    isolated_xdg: Path, tmp_path: Path
+) -> None:
+    """🔵 app.theme = 'dracula' 代入後 500ms 経過すると yaml に theme が書かれる."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pilot.app.theme = "textual-light"
+        await pilot.pause(0.6)
+    cfg_path = isolated_xdg / "aidd-fv" / "config.yaml"
+    assert cfg_path.exists()
+    payload = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    assert payload.get("theme") == "textual-light"
+
+
+async def test_theme_rapid_changes_debounce_to_single_save(
+    isolated_xdg: Path, tmp_path: Path
+) -> None:
+    """🔵 100ms 間隔で 5 回 theme を変えても save_config 呼び出しは 1 回."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    themes = [
+        "textual-light",
+        "textual-dark",
+        "nord",
+        "gruvbox",
+        "dracula",
+    ]
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            initial_calls = mock_save.call_count
+            for t in themes:
+                pilot.app.theme = t
+                await pilot.pause(0.1)
+            await pilot.pause(0.6)
+        # 連打分は 1 回に集約 (起動直後の同値 reactive 発火等は除外)
+        assert mock_save.call_count - initial_calls == 1
+        (cfg,) = mock_save.call_args.args
+        assert cfg.theme == "dracula"
+
+
+async def test_splitter_resize_after_theme_change_keeps_theme(
+    isolated_xdg: Path, tmp_path: Path
+) -> None:
+    """🔵 theme 変更 → splitter drag → flush 時に theme が消えていない."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            pilot.app.theme = "nord"
+            await pilot.pause(0.05)
+            tree_w = pilot.app.query_one("#tree").size.width
+            right_w = pilot.app.query_one("#right").size.width
+            pilot.app.post_message(Splitter.Resized("tree", tree_w))
+            await pilot.pause(0.6)
+        assert mock_save.call_count >= 1
+        (cfg,) = mock_save.call_args.args
+        assert cfg.theme == "nord"
+        assert cfg.tree_width == tree_w
+        assert cfg.right_width == right_w
+        assert cfg.right_visible is True
+
+
+async def test_splitter_resize_then_theme_change_flush_includes_all(
+    isolated_xdg: Path, tmp_path: Path
+) -> None:
+    """🔵 splitter resize → theme 変更 → 500ms flush で widths/theme が含まれる."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            tree_w = pilot.app.query_one("#tree").size.width
+            right_w = pilot.app.query_one("#right").size.width
+            pilot.app.post_message(Splitter.Resized("tree", tree_w))
+            await pilot.pause(0.05)
+            pilot.app.theme = "nord"
+            await pilot.pause(0.6)
+        # debounce 期間内なので最終 1 回のみ
+        assert mock_save.call_count == 1
+        (cfg,) = mock_save.call_args.args
+        assert cfg.tree_width == tree_w
+        assert cfg.right_width == right_w
+        assert cfg.theme == "nord"
+
+
+async def test_toggle_after_theme_change_keeps_theme(
+    isolated_xdg: Path, tmp_path: Path
+) -> None:
+    """🔵 theme 変更 → Ctrl+B トグル → flush で theme が消えていない."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    with patch("aidd_fv.commands.tui_app.save_config") as mock_save:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            pilot.app.theme = "nord"
+            await pilot.pause(0.05)
+            await pilot.press("ctrl+b")
+            await pilot.pause(0.6)
+        assert mock_save.call_count == 1
+        (cfg,) = mock_save.call_args.args
+        assert cfg.theme == "nord"
+        assert cfg.right_visible is False
+
+
+async def test_on_unmount_flushes_theme(isolated_xdg: Path, tmp_path: Path) -> None:
+    """🔵 on_unmount の最終 flush で theme が yaml に保存される."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pilot.app.theme = "nord"
+        # debounce 待たずに終了 → on_unmount で flush される想定
+    cfg_path = isolated_xdg / "aidd-fv" / "config.yaml"
+    assert cfg_path.exists()
+    payload = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    assert payload.get("theme") == "nord"
+
+
+async def test_make_pending_config_includes_theme() -> None:
+    """🔵 _make_pending_config が常に self.theme を含む AppConfig を返す."""
+    app = TuiApp(root_path=Path("."), agent=None, show_hidden=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pilot.app.theme = "nord"
+        cfg = pilot.app._make_pending_config(
+            tree_width=30,
+            right_width=25,
+            right_visible=True,
+        )
+        assert isinstance(cfg, AppConfig)
+        assert cfg.version == CURRENT_VERSION
+        assert cfg.tree_width == 30
+        assert cfg.right_width == 25
+        assert cfg.right_visible is True
+        assert cfg.theme == "nord"
+
+
+async def test_watch_theme_handles_none_base(tmp_path: Path) -> None:
+    """🔵 _pending_config / _loaded_cfg が両方 None でも例外なく pending を構築する."""
+    app = TuiApp(root_path=tmp_path, agent=None, show_hidden=False)
+    # mount 前: _loaded_cfg / _pending_config が None
+    assert app._loaded_cfg is None
+    assert app._pending_config is None
+    # 直接 watch_theme 呼び出しでも pending が構築されること
+    app.watch_theme("textual-dark", "nord")
+    assert app._pending_config is not None
+    assert app._pending_config.theme == "nord"
