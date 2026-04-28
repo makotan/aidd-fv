@@ -13,10 +13,19 @@ from pathlib import Path
 
 import yaml
 
+from aidd_fv.services._config_ai_section import _read_ai_section_raw
+
 # 🔵 PRD §5.3: 各ペインの最小幅 (信号機: 全 🔵 で確定済)
 MIN_TREE_WIDTH: int = 15
 MIN_VIEW_WIDTH: int = 20
 MIN_RIGHT_WIDTH: int = 10
+
+# 🔵 `#git` 最小高さ。Splitter min_width / clamp_heights で使用。
+MIN_GIT_HEIGHT: int = 4
+
+# 🔵 clamp_heights が `#git` 最大値計算に用いる AI 領域最小高さ (内部定数)。
+#   collapse 機能撤去後も Y 軸 splitter ドラッグ時に AI 表示領域を確保するため残す。
+_MIN_AI_HEIGHT_INTERNAL: int = 6
 
 # 🔵 PRD §5.3: tree:view:right のデフォルト比率 (2:4:1)
 DEFAULT_RATIO: tuple[int, int, int] = (2, 4, 1)
@@ -69,6 +78,8 @@ class AppConfig:
     🔵 right_visible はタスク001で追加。デフォルト True で後方互換維持。
     🔵 theme はテーマ永続化タスク001で追加。None = Textual 既定テーマを使う。
     🔵 ai は ai-local-llm タスク001で追加。None = AI 機能未設定 (既定挙動)。
+    🔵 git_height は Y 軸 splitter ドラッグ後の `#git` 高さを保持する。
+        None = 未保存 (1fr 等分にフォールバック)。
     """
 
     version: int
@@ -77,6 +88,7 @@ class AppConfig:
     right_visible: bool = True
     theme: str | None = None
     ai: AIConfig | None = None
+    git_height: int | None = None
 
 
 def compute_initial_widths(
@@ -157,6 +169,14 @@ def clamp_widths(
     return tree, right
 
 
+def clamp_heights(git_h: int, terminal_h: int) -> int:
+    """🔵 git_h を [MIN_GIT_HEIGHT, terminal_h - _MIN_AI_HEIGHT_INTERNAL - 1] に
+    クランプする。terminal_h<下限合計+1 なら MIN_GIT_HEIGHT。"""
+    if terminal_h < MIN_GIT_HEIGHT + _MIN_AI_HEIGHT_INTERNAL + 1:
+        return MIN_GIT_HEIGHT
+    return max(MIN_GIT_HEIGHT, min(git_h, terminal_h - _MIN_AI_HEIGHT_INTERNAL - 1))
+
+
 # ---------------------------------------------------------------------------
 # YAML 永続化 (タスク003)
 # ---------------------------------------------------------------------------
@@ -171,6 +191,10 @@ _WARN_RIGHT_VISIBLE_INVALID: str = "panes.right_visible は bool である必要
 _WARN_THEME_INVALID: str = "config.yaml の theme は文字列である必要があります"
 # 🔵 ai-local-llm タスク002: ai セクション不正時の警告 (PRD §3.1 FR-03)
 _WARN_AI_INVALID: str = "config.yaml の ai セクションが不正、既定値で起動"
+# 🔵 panes.git_height の型不正警告 (PRD §5.2 FR-006)。
+_WARN_GIT_HEIGHT_INVALID: str = (
+    "panes.git_height: 整数以外が指定されました。デフォルトを使用します。"
+)
 
 # 🔵 ファイル無し / スキーマ不正時に返す既定 AppConfig (tree_width/right_width 未保存)
 _DEFAULT_CONFIG: AppConfig = AppConfig(
@@ -217,93 +241,60 @@ def _read_right_visible(panes: dict, warnings: list[str]) -> bool:
     return True
 
 
+# 🔵 Intent: ai-pane-resize-collapse タスク003。panes.git_height を厳格 int で読む。
+#   bool は int サブクラスのため _is_strict_int で弾く。
+def _read_git_height(panes: dict, warnings: list[str]) -> int | None:
+    """🔵 panes から git_height を厳格 int として読む (bool は弾く)。
+
+    - キー欠落 / None        → None (後方互換)
+    - _is_strict_int(v)       → 採用
+    - それ以外 (bool/str 等)  → None + _WARN_GIT_HEIGHT_INVALID
+    """
+    if "git_height" not in panes:
+        return None
+    v = panes["git_height"]
+    if v is None:
+        return None
+    if _is_strict_int(v):
+        return v  # type: ignore[no-any-return]
+    warnings.append(_WARN_GIT_HEIGHT_INVALID)
+    return None
+
+
 # 🔵 Intent: ai-local-llm タスク002。`ai` セクションを安全にパースし AIConfig を返す。
-#   - キー欠落            → None, 警告なし (旧 YAML 後方互換)
-#   - dict 以外            → None + _WARN_AI_INVALID
-#   - provider 不正        → 既定 AIConfig + _WARN_AI_INVALID
-#   - local/cloud 不正     → 該当 dataclass を既定値 + _WARN_AI_INVALID
-#   - フィールド型不正     → 該当フィールドのみ既定値 + _WARN_AI_INVALID
-#   警告は重複して追加しない (同セクション内で複数 invalid でも 1 件のみ)。
+#   重い分岐ロジックは services._config_ai_section._read_ai_section_raw に切り出して
+#   行数を抑え、本関数では dataclass 構築と警告追加に専念する
+#   (ai-pane-resize-collapse タスク003 の責務分割)。
 def _read_ai_section(data: dict, warnings: list[str]) -> AIConfig | None:
     """🔵 data['ai'] を解釈し AIConfig | None を返す。警告は warnings へ追記。"""
-    if "ai" not in data:
+    defaults_local = AILocalConfig()
+    defaults_cloud = AICloudConfig()
+    defaults_ai = AIConfig()
+    result = _read_ai_section_raw(
+        data=data,
+        default_provider=defaults_ai.provider,
+        default_base_url=defaults_local.base_url,
+        default_local_model=defaults_local.model,
+        default_api_key=defaults_local.api_key,
+        default_cloud_model=defaults_cloud.model,
+    )
+    if not result.present:
         return None
-    ai_raw = data.get("ai")
-    if not isinstance(ai_raw, dict):
+    # 🔵 ai キーが dict 以外だった既存挙動: 警告 + None を返す
+    if result.dict_invalid:
         warnings.append(_WARN_AI_INVALID)
         return None
-
-    # 🔵 セクション内 invalid は 1 件のみ追加するためのローカル状態
-    invalid: bool = False
-
-    def _mark_invalid() -> None:
-        nonlocal invalid
-        invalid = True
-
-    # 🔵 provider: "local"|"cloud" 以外なら全体既定値 (provider 含めて再構成)。
-    provider_raw = ai_raw.get("provider", "local")
-    if provider_raw in ("local", "cloud"):
-        provider: str = provider_raw
-    else:
-        _mark_invalid()
-        provider = AIConfig().provider
-
-    # 🔵 local セクション: dict でなければ既定 dataclass にフォールバック
-    local_raw = ai_raw.get("local", {})
-    local: AILocalConfig
-    if not isinstance(local_raw, dict):
-        _mark_invalid()
-        local = AILocalConfig()
-    else:
-        defaults_local = AILocalConfig()
-        base_url_raw = local_raw.get("base_url", defaults_local.base_url)
-        model_raw = local_raw.get("model", defaults_local.model)
-        api_key_raw = local_raw.get("api_key", defaults_local.api_key)
-
-        # 🔵 各フィールドの str 厳格判定 (bool は str ではないので自動的に弾かれる)
-        if isinstance(base_url_raw, str):
-            base_url: str = base_url_raw
-        else:
-            _mark_invalid()
-            base_url = defaults_local.base_url
-        if isinstance(model_raw, str):
-            local_model: str = model_raw
-        else:
-            _mark_invalid()
-            local_model = defaults_local.model
-        if isinstance(api_key_raw, str):
-            api_key: str = api_key_raw
-        else:
-            _mark_invalid()
-            api_key = defaults_local.api_key
-
-        local = AILocalConfig(
-            base_url=base_url,
-            model=local_model,
-            api_key=api_key,
-        )
-
-    # 🔵 cloud セクション: dict でなければ既定 dataclass にフォールバック
-    cloud_raw = ai_raw.get("cloud", {})
-    cloud: AICloudConfig
-    if not isinstance(cloud_raw, dict):
-        _mark_invalid()
-        cloud = AICloudConfig()
-    else:
-        defaults_cloud = AICloudConfig()
-        cloud_model_raw = cloud_raw.get("model", defaults_cloud.model)
-        if isinstance(cloud_model_raw, str):
-            cloud_model: str = cloud_model_raw
-        else:
-            _mark_invalid()
-            cloud_model = defaults_cloud.model
-        cloud = AICloudConfig(model=cloud_model)
-
-    # 🔵 セクション内で 1 つでも invalid が立っていれば警告を 1 度だけ追加
-    if invalid:
+    if result.invalid:
         warnings.append(_WARN_AI_INVALID)
-
-    return AIConfig(provider=provider, local=local, cloud=cloud)
+    return AIConfig(
+        provider=result.provider,
+        local=AILocalConfig(
+            base_url=result.base_url,
+            model=result.local_model,
+            api_key=result.api_key,
+        ),
+        cloud=AICloudConfig(model=result.cloud_model),
+    )
 
 
 def load_config() -> tuple[AppConfig, list[str]]:
@@ -382,6 +373,10 @@ def load_config() -> tuple[AppConfig, list[str]]:
     # 🔵 ai-local-llm タスク002: ai セクションを読み出し (キー欠落は None)
     ai = _read_ai_section(data, warnings)
 
+    # 🔵 panes.git_height を読み出す。git_collapsed / ai_collapsed は後方互換の
+    #   ため未知キーとして黙ってスルーする (旧 config.yaml をエラーにしない)。
+    git_height = _read_git_height(panes, warnings)
+
     cfg = AppConfig(
         version=CURRENT_VERSION,
         tree_width=clamped_tree,
@@ -389,6 +384,7 @@ def load_config() -> tuple[AppConfig, list[str]]:
         right_visible=right_visible,
         theme=theme,
         ai=ai,
+        git_height=git_height,
     )
     return cfg, warnings
 
@@ -411,6 +407,8 @@ def save_config(cfg: AppConfig) -> None:
             "tree_width": cfg.tree_width,
             "right_width": cfg.right_width,
             "right_visible": cfg.right_visible,
+            # 🔵 git_height は常に書き出す (None も `null` として書く)。
+            "git_height": cfg.git_height,
         },
     }
     # 🔵 タスク003: theme は None のときキー省略 (ユーザ YAML を綺麗に保つ)。

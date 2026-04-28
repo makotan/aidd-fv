@@ -1,21 +1,7 @@
 """TuiApp の右ペイン状態 / config 永続化ロジックを集約するヘルパーモジュール。
 
-🔵 Intent: `tui_app.py` の行数肥大を抑え、右ペインのトグル / 幅退避 /
-debounce save / pending AppConfig 構築を 1 箇所に凝集する。`TuiApp` の
-対応メソッドは本モジュールへの薄い委譲とする。
-
-worktree 切替の `tui_worktree_switch` と同じパターン。
-
-| 責務                          | 関数                          |
-|-------------------------------|-------------------------------|
-| pending AppConfig 構築        | make_pending_config           |
-| 非表示中の right_width 解決   | resolved_right_width          |
-| 500ms debounce タイマ管理     | restart_save_timer / flush    |
-| splitter リサイズ → save      | handle_splitter_resized       |
-| theme reactive → save         | handle_theme_changed          |
-| 右ペイントグル本体            | toggle_right_pane             |
-| トグル付随ヘルパ              | safely_blur_right_pane / 他   |
-| トグル後 debounce save        | schedule_save_pane_state      |
+🔵 Intent: `tui_app.py` の行数肥大を抑え、右ペイン状態と debounce save を
+1 箇所に凝集する。
 """
 
 from __future__ import annotations
@@ -23,12 +9,14 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
+from textual.widget import Widget
 from textual.widgets import Button
 
 from aidd_fv.services.config import (
     CURRENT_VERSION,
     MIN_RIGHT_WIDTH,
     AppConfig,
+    clamp_heights,
     clamp_widths,
     save_config,
 )
@@ -44,11 +32,13 @@ def make_pending_config(
     tree_width: int | None,
     right_width: int | None,
     right_visible: bool,
+    git_height: int | None,
 ) -> AppConfig:
-    """🟡 タスク005: 全 save トリガー共通の AppConfig 構築ヘルパ。
+    """🟡 全 save トリガー共通の AppConfig 構築ヘルパ。
 
     theme は常に app.theme を採用し、splitter / トグル等どの保存トリガーから
-    でも yaml の `theme` キーが消えないようにする。
+    でも yaml の `theme` キーが消えないようにする。ai は `_loaded_cfg.ai` を
+    維持して theme と同パターンで消失を防ぐ。
     """
     return AppConfig(
         version=CURRENT_VERSION,
@@ -56,6 +46,8 @@ def make_pending_config(
         right_width=right_width,
         right_visible=right_visible,
         theme=app.theme,
+        ai=app._loaded_cfg.ai if app._loaded_cfg is not None else None,
+        git_height=git_height,
     )
 
 
@@ -94,8 +86,8 @@ def flush_save(app: TuiApp) -> None:
 
 
 def handle_splitter_resized(app: TuiApp, event: Splitter.Resized) -> None:
-    # 🔵 タスク004: 右ペイン非表示中に発火した「右ペインを target とする」
-    # Resized は #right.size.width=0 を読み込んでしまい right_width を破壊する。
+    # 🔵 右ペイン非表示中に発火した「右ペインを target とする」Resized は
+    # #right.size.width=0 を読み込んでしまい right_width を破壊する。
     # その経路でのみ早期 return する (左 splitter の resize は通常通り処理)。
     if not app._right_visible and event.target_id == "right":
         return
@@ -105,18 +97,30 @@ def handle_splitter_resized(app: TuiApp, event: Splitter.Resized) -> None:
         right_w = app.query_one("#right").size.width
     else:
         right_w = resolved_right_width(app)
-    # 🟡 タスク005: ヘルパ経由で theme=app.theme が必ず含まれるようにする。
+    # 🔵 Y 軸 splitter (#splitter-vertical-right) は target_id="git" で
+    # git_height を更新する。それ以外 (tree/right) は base から git_height を維持。
+    git_h = _resolve_git_height(app, event)
+    # 🟡 ヘルパ経由で theme=app.theme が必ず含まれるようにする。
     app._pending_config = make_pending_config(
         app,
         tree_width=tree_w,
         right_width=right_w,
         right_visible=app._right_visible,
+        git_height=git_h,
     )
     restart_save_timer(app)
 
 
+def _resolve_git_height(app: TuiApp, event: Splitter.Resized) -> int | None:
+    """🔵 Y 軸 splitter なら event.new_width、それ以外は base 維持。"""
+    if event.target_id == "git":
+        return event.new_width
+    base = app._pending_config or app._loaded_cfg
+    return base.git_height if base is not None else None
+
+
 def handle_theme_changed(app: TuiApp, old: str, new: str) -> None:
-    """🔵 タスク005: Textual reactive。テーマ変更を debounce save に乗せる。
+    """🔵 Textual reactive。テーマ変更を debounce save に乗せる。
 
     - 同値再代入は no-op（on_mount での self.theme = cfg.theme が即時に
       watch_theme を発火させ、起動直後に同値で save が走る現象を回避）。
@@ -189,8 +193,8 @@ def update_header_button_label(app: TuiApp) -> None:
 
 
 def schedule_save_pane_state(app: TuiApp) -> None:
-    """🔵 Intent: トグルで変化した right_visible を pending に反映し
-    500ms debounce で永続化する。
+    """🔵 Intent: トグルで変化した状態を pending に反映し 500ms debounce で
+    永続化する。
 
     - 既に pending があるなら base にして replace、無ければ loaded_cfg を base。
     - loaded_cfg も未確定 (compose 直後等) なら CURRENT_VERSION の最小 cfg。
@@ -198,7 +202,6 @@ def schedule_save_pane_state(app: TuiApp) -> None:
     """
     base = app._pending_config or app._loaded_cfg
     if base is None:
-        # 🟡 タスク005: base が None でも theme が消えないよう app.theme を反映。
         base = AppConfig(
             version=CURRENT_VERSION,
             tree_width=None,
@@ -206,5 +209,23 @@ def schedule_save_pane_state(app: TuiApp) -> None:
             right_visible=app._right_visible,
             theme=app.theme,
         )
-    app._pending_config = dataclasses.replace(base, right_visible=app._right_visible)
+    app._pending_config = dataclasses.replace(
+        base,
+        right_visible=app._right_visible,
+    )
     restart_save_timer(app)
+
+
+def restore_git_height(app: TuiApp) -> None:
+    """🔵 起動時に cfg.git_height を `#git.styles.height` に反映する。
+
+    cfg.git_height が None または `#git` 未マウントなら no-op。
+    `clamp_heights` を経由して terminal_h との整合をとる。
+    """
+    cfg = app._loaded_cfg
+    if cfg is None or cfg.git_height is None:
+        return
+    git = app._try_query_id("#git", Widget)
+    if git is None:
+        return
+    git.styles.height = clamp_heights(cfg.git_height, app.size.height)

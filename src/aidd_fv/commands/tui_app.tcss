@@ -95,6 +95,12 @@ Splitter:hover {
     height: 3;
 }
 
+/* 🔵 Y 軸 Splitter: 水平方向に伸び、高さ 1 行。 */
+#splitter-vertical-right {
+    width: 1fr;
+    height: 1;
+}
+
 /* TASK-011: AICommandPalette modal */
 AICommandPalette {
     align: center middle;

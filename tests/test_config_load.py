@@ -16,6 +16,7 @@ from aidd_fv.services.config import (
     load_config,
 )
 from aidd_fv.services.config import (  # noqa: PLC2701
+    _WARN_GIT_HEIGHT_INVALID,
     _WARN_THEME_INVALID,
 )
 
@@ -353,3 +354,116 @@ def test_load_config_theme_empty_string(
     cfg, warnings = load_config()
     assert cfg.theme == ""
     assert warnings == []
+
+
+# ---------------------------------------------------------------------------
+# load_config (git_height) - panes 高さ永続化
+# ---------------------------------------------------------------------------
+
+
+def test_load_config_missing_pane_resize_keys_no_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 旧 yaml (新キー無し) でデフォルト値 + 警告無し (後方互換)。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.git_height is None
+    assert warnings == []
+
+
+def test_load_config_git_height_int(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 panes.git_height: 12 で cfg.git_height == 12、警告なし。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n  git_height: 12\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.git_height == 12
+    assert warnings == []
+
+
+def test_load_config_git_height_string_invalid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 panes.git_height: "12" は str で型不正 → None + _WARN_GIT_HEIGHT_INVALID。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        'version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n  git_height: "12"\n',
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.git_height is None
+    assert _WARN_GIT_HEIGHT_INVALID in warnings
+
+
+def test_load_config_git_height_bool_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 panes.git_height: true は bool (int サブクラス) を厳格に弾く。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n  git_height: true\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.git_height is None
+    assert _WARN_GIT_HEIGHT_INVALID in warnings
+
+
+def test_load_config_git_height_null_no_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 panes.git_height: null は None で警告なし。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n  tree_width: 30\n  right_width: 40\n  git_height: null\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.git_height is None
+    assert warnings == []
+
+
+# ---------------------------------------------------------------------------
+# 後方互換: 旧 collapse キー (git_collapsed / ai_collapsed) を黙ってスルー
+# ---------------------------------------------------------------------------
+
+
+def test_load_config_legacy_collapse_keys_silently_ignored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 旧 config.yaml に git_collapsed / ai_collapsed が含まれても
+    エラーにならず、警告も出さずに読み飛ばされる (後方互換)。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(
+        "version: 1\npanes:\n"
+        "  tree_width: 30\n  right_width: 40\n"
+        "  git_collapsed: true\n  ai_collapsed: true\n",
+        encoding="utf-8",
+    )
+
+    cfg, warnings = load_config()
+    assert cfg.tree_width == 30
+    assert cfg.right_width == 40
+    assert warnings == []
+    # 削除済みフィールドは AppConfig に存在しない
+    assert not hasattr(cfg, "git_collapsed")
+    assert not hasattr(cfg, "ai_collapsed")

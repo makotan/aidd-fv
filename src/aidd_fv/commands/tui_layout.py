@@ -20,7 +20,11 @@ from aidd_fv.commands.widgets.file_view_pane import FileViewPane
 from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
 from aidd_fv.commands.widgets.splitter import Splitter
 from aidd_fv.services.ai_agent import AIAgent
-from aidd_fv.services.config import MIN_RIGHT_WIDTH, MIN_TREE_WIDTH
+from aidd_fv.services.config import (
+    MIN_GIT_HEIGHT,
+    MIN_RIGHT_WIDTH,
+    MIN_TREE_WIDTH,
+)
 from aidd_fv.services.file_io import FileIOService
 from aidd_fv.services.git_info import GitInfoService
 
@@ -34,8 +38,13 @@ def build_main_layout(
     agent: AIAgent | None,
     max_tree_w_fn: Callable[[], int],
     max_right_w_fn: Callable[[], int],
+    max_git_h_fn: Callable[[], int],
 ) -> ComposeResult:
-    """🔵 TuiApp.compose() の本体。3 ペインレイアウトを yield する自由関数。"""
+    """🔵 TuiApp.compose() の本体。3 ペインレイアウトを yield する自由関数。
+
+    🔵 `#right` 内の `#git` と `#ai` の間に Y 軸 Splitter
+    `#splitter-vertical-right` を配置し、ドラッグで `#git` の高さを変更する。
+    """
     yield AppHeader()
     with Horizontal():
         yield _ExplorerTree(str(root_path), show_hidden=show_hidden, id="tree")
@@ -56,6 +65,15 @@ def build_main_layout(
         )
         with Vertical(id="right"):
             yield GitInfoPanel(git=git, cwd=root_path, id="git")
+            # 🔵 Y 軸 splitter で `#git` 高さを drag リサイズする。
+            yield Splitter(
+                target_id="git",
+                min_width=MIN_GIT_HEIGHT,
+                max_width_fn=max_git_h_fn,
+                axis="y",
+                sign=+1,
+                id="splitter-vertical-right",
+            )
             yield AIChatPanel(agent=agent, id="ai")
     yield Footer()
 

@@ -172,6 +172,15 @@ project-root/
      `#splitter-right` を最初から `display=False` にしてマウントする。
    - Header ボタンラベルも `_update_header_button_label()` で同期する。
 
+### 右ペイン内部レイアウト
+
+- `#right` Vertical 内の `#git` と `#ai` の間に水平 Splitter
+  `#splitter-vertical-right` (axis="y", target=`#git`) を配置。Y 軸ドラッグで
+  `#git.styles.height` を更新する。
+- 永続化: ドラッグ後の `#git` 高さは `panes.git_height: int | None` として
+  `config.yaml` に書き出される (500ms debounce、`make_pending_config` 経由)。
+  下限値 `MIN_GIT_HEIGHT = 4` と `clamp_heights(git_h, terminal_h)` で境界保証。
+
 ### 関連テスト
 
 - `tests/test_tui_app_toggle.py` — トグル単体（Ctrl+B / クリック / ラベル）
@@ -180,6 +189,7 @@ project-root/
 - `tests/test_tui_app_toggle_e2e.py` — E2E 連結シナリオ（クリック→view 拡張、
   splitter ドラッグ→閉→開、再起動復元、フォーカス退避、旧 config 互換）
 - `tests/test_app_header.py` — AppHeader 単体（ボタン搭載 / ラベル / 押下伝搬）
+- `tests/test_splitter_axis.py` — Splitter axis="x"/"y" の挙動
 
 ## Additional Notes
 

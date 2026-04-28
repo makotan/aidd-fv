@@ -19,6 +19,7 @@ import pytest
 from aidd_fv.services.config import (
     CURRENT_VERSION,
     DEFAULT_RATIO,
+    MIN_GIT_HEIGHT,
     MIN_RIGHT_WIDTH,
     MIN_TREE_WIDTH,
     MIN_VIEW_WIDTH,
@@ -26,6 +27,7 @@ from aidd_fv.services.config import (
     AIConfig,
     AILocalConfig,
     AppConfig,
+    clamp_heights,
     clamp_widths,
     compute_initial_widths,
     get_config_path,
@@ -34,6 +36,7 @@ from aidd_fv.services.config import (
 )
 from aidd_fv.services.config import (  # noqa: PLC2701
     _DEFAULT_CONFIG,
+    _MIN_AI_HEIGHT_INTERNAL,
 )
 
 
@@ -146,6 +149,47 @@ def test_clamp_widths_right_then_tree_reduction() -> None:
     assert tree + right <= 100 - MIN_VIEW_WIDTH
     assert right >= MIN_RIGHT_WIDTH
     assert tree >= MIN_TREE_WIDTH
+
+
+# ---------------------------------------------------------------------------
+# clamp_heights - タスク004 (ai-pane-resize-collapse)
+# ---------------------------------------------------------------------------
+
+
+def test_clamp_heights_middle_value_unchanged() -> None:
+    """🔵 中央値はそのまま返る (10 は [4, 23] 内)。"""
+    assert clamp_heights(10, 30) == 10
+
+
+def test_clamp_heights_below_min_clamped_up() -> None:
+    """🔵 git_h が MIN_GIT_HEIGHT を下回る場合は MIN_GIT_HEIGHT にクランプ。"""
+    assert clamp_heights(2, 30) == MIN_GIT_HEIGHT
+
+
+def test_clamp_heights_above_max_clamped_down() -> None:
+    """🔵 git_h が上限 (terminal_h - _MIN_AI_HEIGHT_INTERNAL - 1) を超えると上限に
+    丸める。30 - 6 - 1 == 23。
+    """
+    assert clamp_heights(100, 30) == 30 - _MIN_AI_HEIGHT_INTERNAL - 1
+
+
+def test_clamp_heights_terminal_too_small_returns_min() -> None:
+    """🔵 端末高さが下限合計未満なら MIN_GIT_HEIGHT を返す。"""
+    assert clamp_heights(10, 5) == MIN_GIT_HEIGHT
+
+
+def test_clamp_heights_boundary_terminal_equals_min_total() -> None:
+    """🔵 境界値: terminal_h == MIN_GIT_HEIGHT + _MIN_AI_HEIGHT_INTERNAL + 1 なら
+    MIN_GIT_HEIGHT を返す (上限 == MIN_GIT_HEIGHT)。
+    """
+    boundary = MIN_GIT_HEIGHT + _MIN_AI_HEIGHT_INTERNAL + 1
+    assert clamp_heights(MIN_GIT_HEIGHT, boundary) == MIN_GIT_HEIGHT
+
+
+def test_clamp_heights_zero_terminal_returns_min() -> None:
+    """🔵 terminal_h が 0 の極端ケースでも MIN_GIT_HEIGHT を返す。"""
+    assert clamp_heights(10, 0) == MIN_GIT_HEIGHT
+    assert clamp_heights(0, 0) == MIN_GIT_HEIGHT
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +314,56 @@ def test_ai_config_is_frozen() -> None:
     cfg = AIConfig()
     with pytest.raises(FrozenInstanceError):
         cfg.provider = "cloud"  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------------------
+# AppConfig (git_height) - panes 高さ永続化
+# ---------------------------------------------------------------------------
+
+
+def test_app_config_default_git_height_is_none() -> None:
+    """🔵 git_height はデフォルト None (未保存 = 1fr 等分)。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None)
+    assert cfg.git_height is None
+
+
+def test_app_config_git_height_can_be_set() -> None:
+    """🔵 git_height=12 で保持される。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None, git_height=12)
+    assert cfg.git_height == 12
+
+
+def test_app_config_replace_git_height_preserves_others() -> None:
+    """🔵 dataclasses.replace で git_height のみ更新し他フィールドは保たれる。"""
+    cfg = AppConfig(
+        version=1,
+        tree_width=20,
+        right_width=10,
+        right_visible=True,
+        theme="nord",
+    )
+    new_cfg = replace(cfg, git_height=20)
+    assert new_cfg.git_height == 20
+    assert new_cfg.tree_width == 20
+    assert new_cfg.right_width == 10
+    assert new_cfg.right_visible is True
+    assert new_cfg.theme == "nord"
+    # 元のインスタンスは不変
+    assert cfg.git_height is None
+
+
+def test_app_config_git_height_is_frozen() -> None:
+    """🔵 frozen=True により git_height への直接代入は FrozenInstanceError。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None)
+    with pytest.raises(FrozenInstanceError):
+        cfg.git_height = 5  # type: ignore[misc]
+
+
+def test_app_config_no_collapse_fields() -> None:
+    """🔵 collapse 機能撤去: git_collapsed / ai_collapsed フィールドは存在しない。"""
+    cfg = AppConfig(version=1, tree_width=None, right_width=None)
+    assert not hasattr(cfg, "git_collapsed")
+    assert not hasattr(cfg, "ai_collapsed")
 
 
 # ---------------------------------------------------------------------------

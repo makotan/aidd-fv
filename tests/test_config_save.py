@@ -163,3 +163,74 @@ def test_save_config_theme_roundtrip_empty_string(
     assert loaded.theme == ""
     assert loaded == original
     assert warnings == []
+
+
+# ---------------------------------------------------------------------------
+# save_config (git_height) - panes 高さ永続化
+# ---------------------------------------------------------------------------
+
+
+def test_save_config_writes_git_height_in_panes_section(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 save_config 後の YAML に panes.git_height が書き出される。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    save_config(
+        AppConfig(
+            version=1,
+            tree_width=30,
+            right_width=40,
+            git_height=12,
+        )
+    )
+
+    import yaml as _yaml  # noqa: PLC0415
+
+    data = _yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    panes = data.get("panes")
+    assert isinstance(panes, dict)
+    assert panes["git_height"] == 12
+    # 削除済みキーは書き出されない
+    assert "git_collapsed" not in panes
+    assert "ai_collapsed" not in panes
+
+
+def test_save_config_writes_git_height_null_when_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 git_height=None も panes.git_height: null として書き出される。"""
+    cfg_path = _set_xdg(monkeypatch, tmp_path)
+    save_config(
+        AppConfig(
+            version=1,
+            tree_width=30,
+            right_width=40,
+            git_height=None,
+        )
+    )
+
+    import yaml as _yaml  # noqa: PLC0415
+
+    data = _yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    panes = data["panes"]
+    assert "git_height" in panes
+    assert panes["git_height"] is None
+
+
+def test_save_load_roundtrip_git_height(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """🔵 save → load round-trip で git_height が維持される。"""
+    _set_xdg(monkeypatch, tmp_path)
+    original = AppConfig(
+        version=1,
+        tree_width=30,
+        right_width=40,
+        git_height=20,
+    )
+    save_config(original)
+
+    loaded, warnings = load_config()
+    assert loaded == original
+    assert warnings == []

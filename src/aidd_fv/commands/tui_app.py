@@ -1,11 +1,7 @@
 """Textual App skeleton for the AI-assisted TUI file explorer.
 
-旧 ``tui_app.py`` に集中していた責務は以下の専用モジュールへ分離済み:
-- ``commands.widgets.explorer_tree`` … ``_ExplorerTree`` と git status 定数
-- ``commands.tui_default_services`` … ``_DefaultFileIO`` / ``_DefaultGitInfo``
-- ``commands.tui_ai_context`` … ``build_file_context`` / ``build_diff_context``
-- ``commands.tui_worktree_switch`` … worktree 切替の適用 / 確認 / ロールバック
-- ``commands.tui_pane_state`` … 右ペイントグル / 幅退避 / debounce save
+責務分離: explorer_tree / tui_default_services / tui_ai_context /
+tui_worktree_switch / tui_pane_state を参照。
 """
 
 from __future__ import annotations
@@ -103,9 +99,7 @@ class TuiApp(App[None]):
         *,
         fio: FileIOService | None = None,
         git: GitInfoService | None = None,
-        # 🔵 Intent: タスク008 — HelpScreen の AI タブで Provider/Model/Base URL/
-        # Config パスを表示するため、TuiApp 経由で受け取る。デフォルト None で
-        # 既存呼び出し (テスト群) を破壊しない。
+        # 🔵 タスク008: HelpScreen の AI タブ表示用。デフォルト None で既存テスト互換。
         ai_config: AIConfig | None = None,
         config_path: Path | None = None,
     ) -> None:
@@ -118,20 +112,18 @@ class TuiApp(App[None]):
         self._git: GitInfoService = git if git is not None else _DefaultGitInfo()
         self._save_timer: Timer | None = None
         self._pending_config: AppConfig | None = None
-        # 🔵 Intent: タスク008 — HelpScreen への伝搬用に保持する。
+        # 🔵 タスク008: HelpScreen への伝搬用。
         self._ai_config = ai_config
         self._config_path = config_path
         # 🔵 タスク003: 右ペイントグル状態管理。
         self._last_right_width: int | None = None
         self._right_visible: bool = True
         self._initial_right_width: int | None = None
-        # 🔵 タスク004: on_mount でロードした AppConfig を保持し、
-        # 非表示中の right_width 退避ソースとして用いる。
+        # 🔵 タスク004: 非表示中の right_width 退避ソースとして用いる。
         self._loaded_cfg: AppConfig | None = None
-        # 🟡 タスク008: dirty 時 "save" 選択 → Saved Message 受信で
-        # _apply_worktree_switch を連鎖させるための pending パス。
+        # 🟡 タスク008: dirty save 経由の worktree 切替連鎖用 pending パス。
         self._pending_switch_path: Path | None = None
-        # 🔵 Intent: PRD F1/F8 — auto-search-on-select の検索基盤 (TASK-011)。
+        # 🔵 PRD F1/F8: auto-search-on-select 検索基盤 (TASK-011)。
         self._search_service = SearchService(root=self.root_path)
         self._search_controller = SearchController(
             app=self,
@@ -152,12 +144,13 @@ class TuiApp(App[None]):
             agent=self._agent,
             max_tree_w_fn=self._max_tree_w,
             max_right_w_fn=self._max_right_w,
+            max_git_h_fn=self._max_git_h,
         )
 
     def on_mount(self) -> None:
+        # 🔵 Task 003/004/011: cfg load → 幅 clamp → right_visible / theme 復元
+        # → pane collapse 状態復元の順。詳細は各 _ps ヘルパ参照。
         cfg, warnings = load_config()
-        # 🔵 タスク004: 後段 (resize ガード / トグル保存) で参照するため保持。
-        # クランプ後の実値で持ち直すことで、非表示中も整合する right_width を持つ。
         self._loaded_cfg = cfg
         terminal_w = self.size.width
         if cfg.tree_width is None or cfg.right_width is None:
@@ -166,25 +159,16 @@ class TuiApp(App[None]):
             tree_w, right_w = clamp_widths(cfg.tree_width, cfg.right_width, terminal_w)
         self.query_one("#tree").styles.width = tree_w
         self.query_one("#right").styles.width = right_w
-        # 🔵 タスク004: 以降の AppConfig 構築用に、適用後の幅を loaded_cfg にも反映。
         self._loaded_cfg = dataclasses.replace(
             cfg, tree_width=tree_w, right_width=right_w
         )
-        # 🔵 タスク003: 復元用の初期幅を保持。
         self._initial_right_width = right_w
-        # 🔵 タスク003: cfg.right_visible に基づき起動時の表示状態を反映。
         self._right_visible = cfg.right_visible
         if not cfg.right_visible:
             self.query_one("#right").display = False
             self.query_one("#splitter-right").display = False
-            # 🟡 非表示起動時も再表示時の復元値として right_w を保持しておく。
             self._last_right_width = right_w
         self._update_header_button_label()
-        # 🔵 タスク004: cfg.theme が保存されていれば Textual reactive に反映する。
-        # Textual が知らないテーマ名で InvalidThemeError 等が飛ぶ可能性があるため
-        # try/except で防御し、失敗時は警告のみ出して TUI 起動は継続する。
-        # 🟡 _loaded_cfg.theme は cfg.theme のまま維持し、ユーザが有効なテーマを
-        # 選び直すまで yaml 内の不正値を勝手に上書きしないようにする。
         if cfg.theme is not None:
             try:
                 self.theme = cfg.theme  # 🔵 Textual reactive
@@ -192,6 +176,7 @@ class TuiApp(App[None]):
                 self._notify_error(f"theme 復元失敗: {exc}")
         if warnings:
             self._notify_error("; ".join(warnings))
+        _ps.restore_git_height(self)
         self._refresh_tree_git_status()
 
     def on_splitter_resized(self, event: Splitter.Resized) -> None:
@@ -203,12 +188,14 @@ class TuiApp(App[None]):
         tree_width: int | None,
         right_width: int | None,
         right_visible: bool,
+        git_height: int | None = None,
     ) -> AppConfig:
         return _ps.make_pending_config(
             self,
             tree_width=tree_width,
             right_width=right_width,
             right_visible=right_visible,
+            git_height=git_height,
         )
 
     def watch_theme(self, old: str, new: str) -> None:
@@ -237,29 +224,31 @@ class TuiApp(App[None]):
         tree_w = self.query_one("#tree").size.width
         return self.size.width - MIN_VIEW_WIDTH - tree_w
 
+    def _max_git_h(self) -> int:
+        # 🔵 `#git` 高さ上限 = terminal_h - clamp_heights 内部の AI 下限 - splitter(1)。
+        # clamp_heights が AI 下限を内包するため、ここでは splitter 1 行のみ控除。
+        return self.size.height - 1
+
     def on_directory_tree_file_selected(
         self, event: DirectoryTree.FileSelected
     ) -> None:
         self.current_path = event.path
 
     def _try_query(self, type_):  # type: ignore[no-untyped-def]
-        # 🟡 query_one は compose 完了前/widget 未存在で例外を投げる。
-        # 全 action 共通の防御パターンをヘルパに集約する。
+        # 🟡 compose 前/widget 不在の query_one 例外を吸収する共通ヘルパ。
         try:
             return self.query_one(type_)
         except Exception:
             return None
 
     def watch_current_path(self, old: Path | None, new: Path | None) -> None:
-        # 🔵 view-diff-history-nav TASK-003: 旧 path を履歴に push (詳細は委譲先)。
+        # 🔵 view-diff-history-nav TASK-003: 旧 path を履歴に push (委譲)。
         _hn.push_old_path_to_history(self, old)
         if new is None:
             return
-        # 🔵 Bug fix: porcelain は untracked dir / submodule をディレクトリ
-        # パスとして報告するため、ChangedFile 経路や外部呼び出しでディレクトリ
-        # が current_path に入ることがある。FileViewPane.load_file は
-        # `open(path, "rb")` で IsADirectoryError を起こすため、ここで
-        # 防御的に弾く (UI には何も表示せず bell も鳴らさない)。
+        # 🔵 Bug fix: porcelain は untracked dir / submodule をディレクトリで
+        # 報告し ChangedFile 経路で current_path に入る。FileViewPane.load_file
+        # は IsADirectoryError を起こすため防御的に弾く (UI 無反応)。
         if new.is_dir():
             return
         if (pane := self._try_query(FileViewPane)) is not None:
@@ -305,9 +294,8 @@ class TuiApp(App[None]):
         _jn.handle_jump(self, event)
 
     def on_git_info_panel_file_chosen(self, event: GitInfoPanel.FileChosen) -> None:
-        # 🔵 FR-07 / PRD §5.3.5: GitInfoPanel の OptionList で選択されたファイルを
-        # (1) current_path に反映 → reactive 経由で FileViewPane が load_file,
-        # (2) _ExplorerTree.reveal_path で左 Tree を当該パスへ同期する。
+        # 🔵 FR-07: GitInfoPanel 選択ファイルを current_path に反映 (FileViewPane
+        # が load_file) + Tree.reveal_path で左 Tree を同期。
         self.current_path = event.path
         if (tree := self._try_query(_ExplorerTree)) is not None:
             tree.reveal_path(event.path)
@@ -353,9 +341,7 @@ class TuiApp(App[None]):
         notify_error(self, msg)
 
     def action_toggle_hidden(self) -> None:
-        # 🔵 Intent: 実行中に dotfile 表示を切り替える。Tree が無い compose 直後等は
-        # bell を鳴らさず静かに return する（Help などの ModalScreen 上から押された
-        # 場合の保険）。
+        # 🔵 dotfile 表示切替。Tree 不在 (compose 直後/Modal 上) は静かに return。
         tree = self._try_query(_ExplorerTree)
         if tree is None:
             return
@@ -367,14 +353,10 @@ class TuiApp(App[None]):
         )
 
     def action_show_help(self) -> None:
-        # 🔵 PRD F-01: `?` で HelpScreen を push。
-        # Modal push でフォーカスが奪われるため current pane を先に解決して渡す。
+        # 🔵 PRD F-01: `?` で HelpScreen push。Modal push 前に current pane
+        # を解決しフォーカス退避。AI タブ描画 + Save replace のため agent /
+        # ai_config / config_path / _loaded_cfg を伝搬 (None でも安全動作)。
         current = _resolve_current_pane(self)
-        # 🔵 Intent: タスク008 — AI タブ描画用に agent / ai_config / config_path
-        # を HelpScreen に伝搬する。すべて None でも HelpScreen 側で安全に動作。
-        # 🔵 Intent: タスク003 (ai-settings-edit-ui) — Save 経路で
-        # dataclasses.replace(app_config, ai=...) のベースに使うため、
-        # 現在ロード済みの AppConfig (_loaded_cfg) も伝搬する。
         self.push_screen(
             HelpScreen(
                 current_pane=current,
@@ -386,18 +368,12 @@ class TuiApp(App[None]):
         )
 
     def replace_ai_agent(self) -> None:
-        """🔵 ai-settings-edit-ui task 003 / PRD F4 / F5 / §5.3.
+        """🔵 ai-settings-edit-ui task 003: Save 後 agent 動的差し替え。
 
-        Save 後の動的 agent 差し替え経路。`self._ai_config` から
-        `create_ai_agent(enabled=True)` で再生成し、`self._agent` と
-        `AIChatPanel._agent` を差し替える。CLI override は適用しない
-        (PRD F5: CLI override は初期 agent 生成にのみ適用)。
-
-        - 再生成結果が None (cloud 経路で env キー無し等) の場合は
-          AIChatPanel.set_agent(None) を呼んで disabled モードに遷移する。
-        - AIChatPanel が未マウント (`_try_query` が None) の場合は
-          self._agent のみ差し替えてスキップする。
-        - メインスレッドから呼ぶこと (set_agent の前提)。
+        ai_config から create_ai_agent(enabled=True) で再生成し、self._agent
+        と AIChatPanel._agent を差し替える。CLI override は初期生成のみ。
+        None 結果は disabled モードへ遷移。chat 未マウント時は agent のみ
+        差し替え。メインスレッドから呼ぶこと。
         """
         new_agent = create_ai_agent(self._ai_config, enabled=True)
         self._agent = new_agent
@@ -458,13 +434,14 @@ class TuiApp(App[None]):
             return None
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """🔵 Intent: AppHeader の #toggle-right と FileViewPane 履歴ボタン
-        (#history-back / #history-forward) を action へ橋渡し。"""
-        if event.button.id == "toggle-right":
+        """🔵 Header/履歴ボタン橋渡し。"""
+        bid = event.button.id
+        if bid == "toggle-right":
+            event.stop()
             self.action_toggle_right_pane()
-        elif event.button.id == "history-back":
+        elif bid == "history-back":
             self.action_history_back()
-        elif event.button.id == "history-forward":
+        elif bid == "history-forward":
             self.action_history_forward()
 
     def _schedule_save_pane_state(self) -> None:
