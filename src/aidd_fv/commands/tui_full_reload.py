@@ -157,6 +157,8 @@ def apply_full_reload(app: TuiApp) -> None:
     見つからない (mount 前 / トグルで非表示) 場合は当該ステップをスキップ。
     """
     # 遅延 import (循環回避): widget 型は実行時に解決する。
+    from textual.widgets import Select
+
     from aidd_fv.commands.widgets.explorer_tree import _ExplorerTree
     from aidd_fv.commands.widgets.file_view_pane import FileViewPane
     from aidd_fv.commands.widgets.git_info_panel import GitInfoPanel
@@ -222,10 +224,19 @@ def apply_full_reload(app: TuiApp) -> None:
         app.run_worker(_restore(), exclusive=False)
 
     # Step 4: GitInfoPanel.refresh_status (sync, worker 外)
+    # 🟡 refresh_status 中の set_options + value 再設定が Select.Changed →
+    #    WorktreeChanged を post すると、handle_worktree_changed 側で path
+    #    存在チェックに引っ掛かり AI ペインに不要なエラーが出る。
+    #    apply_worktree_switch と同じく Select 全体を prevent ブロックで包む。
     panel = app._try_query(GitInfoPanel)
     if panel is not None:
         with contextlib.suppress(Exception):
-            panel.refresh_status()
+            select = app._try_query_id("#git-header-select", Select)
+            if select is not None:
+                with select.prevent(Select.Changed):
+                    panel.refresh_status()
+            else:
+                panel.refresh_status()
 
     # Step 5: SearchResultPanel.clear (sync)
     search = app._try_query(SearchResultPanel)

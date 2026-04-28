@@ -58,6 +58,12 @@ def _make_app(
     def _try_query(type_):  # type: ignore[no-untyped-def]
         return mapping.get(type_)
 
+    def _try_query_id(_id, _type):  # type: ignore[no-untyped-def]
+        # 🔵 git-header-select は本テストではモックしないので常に None。
+        #    apply_full_reload は select=None ならフォールバックで refresh_status
+        #    を直接呼ぶため、テストの assert (refresh_status 1 回呼出) が成立する。
+        return None
+
     workers: list = capture_worker if capture_worker is not None else []
 
     def _run_worker(coro, *args, **kwargs):  # type: ignore[no-untyped-def]
@@ -65,6 +71,7 @@ def _make_app(
 
     return SimpleNamespace(
         _try_query=_try_query,
+        _try_query_id=_try_query_id,
         run_worker=_run_worker,
         current_path=current_path,
         _workers=workers,
@@ -296,3 +303,57 @@ def test_partial_widgets_progress_each_step_independently() -> None:
     pane.reload.assert_called_once_with()
     # tree が無いので worker は走らない。
     assert app._workers == []
+
+
+# ---------------------------------------------------------------------------
+# 6. リロード時に refresh_status が Select.Changed を抑止する prevent ブロック
+#    内で呼ばれること (worktree 未存在時の不要な notify_error を抑止する)
+# ---------------------------------------------------------------------------
+
+
+def test_refresh_status_wrapped_in_prevent_when_select_present() -> None:
+    """🔵 Plan click-to-copy-path 隣接の bugfix:
+    Ctrl+R リロード時に GitInfoPanel.refresh_status が Select の prevent
+    ブロック内で呼ばれることを確認する。これにより set_options + value
+    再設定が Select.Changed → WorktreeChanged を post せず、
+    handle_worktree_changed の `worktree が存在しません` notify_error が
+    AI ペインに出るのを抑止する。
+    """
+    panel = MagicMock(spec=["refresh_status"])
+
+    # Select の prevent コンテキストを spy する fake。
+    class _FakeSelect:
+        def __init__(self) -> None:
+            self.entered = 0
+            self.exited = 0
+
+        def prevent(self, _msg_type):  # type: ignore[no-untyped-def]
+            outer = self
+
+            class _Ctx:
+                def __enter__(self_inner):  # type: ignore[no-untyped-def]
+                    outer.entered += 1
+                    return self_inner
+
+                def __exit__(self_inner, *_a):  # type: ignore[no-untyped-def]
+                    outer.exited += 1
+                    return False
+
+            return _Ctx()
+
+    fake_select = _FakeSelect()
+
+    app = _make_app(panel=panel)
+
+    # _try_query_id は Select の id 指定で fake_select を返す。
+    def _try_query_id(_id, _type):  # type: ignore[no-untyped-def]
+        return fake_select
+
+    app._try_query_id = _try_query_id  # type: ignore[attr-defined]
+
+    apply_full_reload(app)
+
+    # refresh_status が prevent ブロック内で 1 回呼ばれた。
+    assert fake_select.entered == 1
+    assert fake_select.exited == 1
+    panel.refresh_status.assert_called_once_with()
