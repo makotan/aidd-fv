@@ -26,6 +26,11 @@ HeaderTitle {
     layout: horizontal;
 }
 
+/* 🔵 PRD §5.4 click-to-copy-path: コピー成功時 600ms ハイライト */
+.file-view-titlebar--copied {
+    background: $accent;
+}
+
 #file-view-path {
     width: 1fr;
     height: 1;

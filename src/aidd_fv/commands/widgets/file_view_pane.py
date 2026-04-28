@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from textual import events
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, VerticalScroll
 from textual.events import Resize
 from textual.message import Message
 from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Button, Static, TabbedContent, TabPane, TextArea
 
@@ -118,6 +120,10 @@ class FileViewPane(Widget):
         # 投げるため、load_file 直後に届く Changed を 1 回スキップする
         # カウンタで吸収する (sync フラグでは間に合わない)。
         self._suppress_changed: int = 0
+        # 🔵 PRD §5.2 click-to-copy-path: titlebar フラッシュ用タイマー。
+        # 連続クリック時は最後のクリックを起点に再スタートできるよう
+        # 既存タイマーを stop してから差し替える。
+        self._copy_flash_timer: Timer | None = None
 
     def compose(self) -> ComposeResult:
         # 🔵 Intent: view-diff-header-bar — 2 段兄弟構成。
@@ -387,3 +393,81 @@ class FileViewPane(Widget):
             except Exception:
                 # DiffView がまだマウントされていない極端なケースは sink。
                 return
+
+    # ------------------------------------------------------------------
+    # 🔵 PRD §5.2 click-to-copy-path: F-1 (header click) / F-3 (flash)
+    # ------------------------------------------------------------------
+
+    def _copy_path_to_clipboard(self, suffix: str = "") -> None:
+        """🔵 PRD §5.2 — current_path のテキストをクリップボードへコピーする。
+
+        - `_current_path is None` のときは no-op (titlebar フラッシュも発火しない)
+        - cwd 配下なら相対パス、外なら絶対パス (`_format_relative_path`)
+        - `suffix` は task 003 (gutter click) で `:LINE` を付けるための拡張用
+        """
+        if self._current_path is None:
+            return
+        text = _format_relative_path(self._current_path, self._cwd) + suffix
+        # 🟢 Intent: Textual の App.copy_to_clipboard(text) を使用する
+        # (PRD/Plan は `copy_to_text` と記載していたが実 API は `copy_to_clipboard`)。
+        self.app.copy_to_clipboard(text)
+        self._flash_titlebar()
+
+    def _flash_titlebar(self) -> None:
+        """🔵 PRD §5.2/§5.4 — titlebar に `--copied` クラスを付与し 600ms 後に外す。
+
+        既存タイマーがあれば stop して上書きすることで、連続クリック時に
+        最後のクリックから 0.6 秒後にクラスが外れる挙動になる。
+        """
+        try:
+            titlebar = self.query_one("#file-view-titlebar", Horizontal)
+        except Exception:
+            return
+        if self._copy_flash_timer is not None:
+            try:
+                self._copy_flash_timer.stop()
+            except Exception:
+                pass
+            self._copy_flash_timer = None
+        titlebar.add_class("file-view-titlebar--copied")
+        self._copy_flash_timer = self.set_timer(0.6, self._unhighlight_titlebar)
+
+    def _unhighlight_titlebar(self) -> None:
+        """🟡 アンマウント耐性 — Pane が消えた後にタイマーが発火しても安全。"""
+        if not self.is_mounted:
+            return
+        try:
+            titlebar = self.query_one("#file-view-titlebar", Horizontal)
+        except Exception:
+            return
+        titlebar.remove_class("file-view-titlebar--copied")
+        self._copy_flash_timer = None
+
+    def on_click(self, event: events.Click) -> None:
+        """🟡 id ベース dispatch — `#file-view-path` クリックでパスをコピー。
+
+        history ボタン (`#history-back` / `#history-forward`) の Click が
+        バブルアップしてもこの分岐に入らないよう、id 完全一致で判定する。
+        """
+        widget = getattr(event, "widget", None)
+        if widget is None:
+            return
+        if getattr(widget, "id", None) == "file-view-path":
+            self._copy_path_to_clipboard("")
+
+    # ------------------------------------------------------------------
+    # 🔵 PRD §5.2 click-to-copy-path: F-2 (gutter click → path:line copy)
+    # ------------------------------------------------------------------
+
+    def on_annotated_text_area_line_number_clicked(
+        self, message: AnnotatedTextArea.LineNumberClicked
+    ) -> None:
+        """🔵 PRD §5.2 - gutter クリックで suffix 付きパスをコピーする。
+
+        002 で post される ``LineNumberClicked.suffix`` (``":N"`` または
+        ``":S-E"``) をそのまま 001 で実装した ``_copy_path_to_clipboard``
+        に渡し、F-1 (header click) と同じコピー + flash 機構を再利用する。
+        ``_current_path is None`` 時の早期 return は ``_copy_path_to_clipboard``
+        側で処理されるため、本ハンドラでは無条件に呼ぶだけでよい。
+        """
+        self._copy_path_to_clipboard(message.suffix)

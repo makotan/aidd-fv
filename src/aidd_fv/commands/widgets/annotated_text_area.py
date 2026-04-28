@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from rich.segment import Segment
 from rich.style import Style
+from textual import events
 from textual.message import Message
 from textual.reactive import reactive
 from textual.strip import Strip
@@ -67,6 +68,20 @@ _COMPONENT_BY_KIND: dict[ChangeKind, str] = {
 
 class AnnotatedTextArea(TextArea):
     """🔵 変更行マーカー付き TextArea (本タスクでは骨組みのみ)。"""
+
+    class LineNumberClicked(Message):
+        """🔵 PRD §5.2 - gutter クリックで親に通知するメッセージ。
+
+        suffix は ``":N"`` または ``":S-E"`` の形式 (コロン込み)。
+        親 (FileViewPane) はこの suffix を ``path/filename`` に連結して
+        クリップボードへコピーする。クラス内ネスト定義は Textual の
+        ``on_<widget_name>_<message_name>`` ディスパッチ規約
+        (``on_annotated_text_area_line_number_clicked``) を成立させるため。
+        """
+
+        def __init__(self, suffix: str) -> None:
+            super().__init__()
+            self.suffix = suffix
 
     COMPONENT_CLASSES = TextArea.COMPONENT_CLASSES | {
         "text-area--added-line",
@@ -235,6 +250,54 @@ class AnnotatedTextArea(TextArea):
             # 🔴 document 状態とのズレ等で失敗しても UI を壊さない。
             return
         self.post_message(TextSelected(keyword=keyword))
+
+    async def _on_mouse_down(self, event: events.MouseDown) -> None:
+        """🔵 gutter (event.x < gutter_width) の MouseDown は TextArea 既定の
+        selection リセットを抑止するため、``event.prevent_default()`` で
+        MRO 上の親ハンドラ呼び出しをブロックする。
+
+        Textual の ``_on_message`` は MRO の各クラスの ``_on_mouse_down`` を
+        順に呼ぶ仕様だが、各反復の冒頭で ``message._no_default_action`` を
+        check し True なら break する (``message_pump._get_dispatch_methods``
+        参照)。``prevent_default()`` でこのフラグを立て、TextArea 既定の
+        ``selection = Selection.cursor(target)`` をスキップさせる。
+        本文クリック時はそのまま親に委譲してカーソル移動を許可する。
+        """
+        if event.x < self.gutter_width:
+            event.prevent_default()
+
+    def on_click(self, event: events.Click) -> None:
+        """🔵 PRD §5.3 - gutter クリック検知 → LineNumberClicked を post。
+
+        - ``event.x < self.gutter_width`` の場合のみ gutter クリックとみなし、
+          suffix を算出して ``LineNumberClicked`` を post し ``event.stop()``
+          で TextArea 既定動作 (カーソル移動 / 選択解除) を抑止する。
+        - 本文クリック (``event.x >= self.gutter_width``) は ``return`` して
+          既定の TextArea 挙動を維持する。
+        - ``gutter_width <= 0`` (show_line_numbers=False など) のときは
+          条件 ``event.x < gutter_width`` が必ず False になるため、特別な
+          分岐は不要。
+        """
+        gutter_width = self.gutter_width
+        if event.x >= gutter_width:
+            # 本文クリック: 既定動作 (カーソル移動 / 選択) を残す。
+            return
+
+        sel = self.selection
+        # row は 0-origin → 1-origin に変換
+        start_row = sel.start[0] + 1
+        end_row = sel.end[0] + 1
+        s, e = sorted((start_row, end_row))
+        if sel.start != sel.end:
+            # 範囲選択あり (非空)。単一行は ":N" にまとめる。
+            suffix = f":{s}-{e}" if s != e else f":{s}"
+        else:
+            # 選択なし: クリックした行 (1-origin) を suffix にする。
+            clicked_row = event.y + self.scroll_offset.y + 1
+            suffix = f":{clicked_row}"
+
+        self.post_message(self.LineNumberClicked(suffix))
+        event.stop()
 
     def render_line(self, y: int) -> Strip:
         """🔵 変更行に gutter マーカーと行スタイルを重ねて描画する。
