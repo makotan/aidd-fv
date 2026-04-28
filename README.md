@@ -76,7 +76,7 @@ uv run ruff format --check .   # Check formatting (CI)
 | Enter / クリック | ツリー項目を開く |
 | Tab | ペイン切替 |
 | Ctrl+S | 保存 |
-| Ctrl+R | ファイル再読み込み |
+| Ctrl+R | Reload (file + tree + git + search を一括で最新化) |
 | Ctrl+G | git パネル更新 |
 | e | 外部エディタ($EDITOR)起動 |
 | Ctrl+A | AI コマンドパレット |
@@ -86,6 +86,7 @@ uv run ruff format --check .   # Check formatting (CI)
 | Ctrl+Q | 終了 |
 
 - ファイル閲覧履歴ナビゲーション (◀ ▶ / `Ctrl+[` / `Ctrl+]`): ブラウザ風に直前のファイルへ戻る・進む。view/diff モードと行カーソル位置が復元される。
+- `Ctrl+R` (Reload): 現在開いているファイル本文に加えて、ツリー / git パネル / 検索結果も同時に再読込する。詳細は [docs/dev/plans/tui-full-reload/plan.md](docs/dev/plans/tui-full-reload/plan.md) を参照。
 
 Header 右上の `▶` / `◀` ボタンをクリックしても同等のトグル操作ができる
 （表示中は `▶`、非表示中は `◀` を表示）。右ペインの開閉状態と幅は

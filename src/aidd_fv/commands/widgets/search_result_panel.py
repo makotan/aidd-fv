@@ -139,6 +139,35 @@ class SearchResultPanel(Vertical):
             return
         self._render_result(result)
 
+    def clear(self) -> None:
+        """🔵 Intent: PRD §5.3 / Plan tui-full-reload — 検索結果パネルを
+        初期表示状態 (空セクション + error 非表示 + キーワードヘッダ空) に戻す。
+
+        Ctrl+R 全体リロードから呼ばれ、古い検索結果による誤操作を防ぐ。
+        Jump メッセージは発行しない。例外は投げない (mount 前/未 compose も許容)。
+        """
+        # 内部 hit dict を先にクリアし、Enter ハンドラから古い hit が引かれない
+        # ようにする (option_id parse 後の get で None になる経路に倒す)。
+        self._file_hits_by_idx = {}
+        self._grep_hits_by_idx = {}
+        # mount 前 / compose 未完了でも例外を出さないため、各 query_one を
+        # 個別に try で包む。冪等性 (空状態 → clear) も同じガードで守られる。
+        try:
+            self.query_one("#files", OptionList).clear_options()
+        except Exception:
+            pass
+        try:
+            self.query_one("#matches", OptionList).clear_options()
+        except Exception:
+            pass
+        try:
+            self.query_one("#keyword-header", Static).update("")
+        except Exception:
+            pass
+        # 既存の display 切替ヘルパは内部で try ガード済みなのでそのまま呼ぶ。
+        self._set_error_visible(False)
+        self._set_results_visible(False)
+
     def _render_result(self, result: SearchResult) -> None:
         # 🔵 Intent: 実描画ルーチン。update() / pending 適用の双方から呼ぶ。
         keyword_header = self.query_one("#keyword-header", Static)

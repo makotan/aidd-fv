@@ -18,6 +18,7 @@ from textual.widgets import Button, DirectoryTree, TabbedContent
 
 from aidd_fv.commands import tui_history_nav as _hn
 from aidd_fv.commands import tui_jump_navigation as _jn
+from aidd_fv.commands import tui_full_reload as _fr
 from aidd_fv.commands import tui_pane_state as _ps
 from aidd_fv.commands import tui_worktree_switch as _wts
 from aidd_fv.commands.tui_ai_context import (
@@ -272,8 +273,10 @@ class TuiApp(App[None]):
             pane.save()
 
     def action_reload(self) -> None:
-        if (pane := self._try_query(FileViewPane)) is not None:
-            pane.reload()
+        # 🔵 Intent: PRD §5.3 / Plan tui-full-reload Task 003 の 5 ステップ構成。
+        # ツリー再列挙は async (DirectoryTree.reload)、他は sync。
+        # 失敗 widget は _try_query で None セーフに skip。
+        _fr.apply_full_reload(self)
 
     def action_refresh_git(self) -> None:
         if (panel := self._try_query(GitInfoPanel)) is not None:
