@@ -16,6 +16,44 @@ HeaderTitle {
     border: solid $primary;
 }
 
+/* 🔵 view-diff-header-bar: タイトル行 (ファイル名 + 履歴ボタン) を tabs の
+   上に配置する 2 段兄弟構成。Plan: view-diff-tab-restore /
+   view-diff-full-width の overlay / Horizontal 兄弟構成は本 Plan で 2 段
+   構成に置換した。#file-view-header セレクタは削除済み。 */
+#file-view-titlebar {
+    height: 1;
+    width: 100%;
+    layout: horizontal;
+}
+
+#file-view-path {
+    width: 1fr;
+    height: 1;
+    padding: 0 1;
+    color: $text;
+}
+
+#tabs {
+    width: 100%;
+    height: 1fr;
+}
+
+#history-buttons {
+    width: auto;
+    height: 1;
+    layout: horizontal;
+    padding: 0 1;
+    background: transparent;
+}
+
+#history-buttons > Button {
+    min-width: 3;
+    width: 3;
+    height: 1;
+    margin: 0 0 0 1;
+    border: none;
+}
+
 /* TASK-005: Splitter スタイル（テーマ統一のため Splitter.DEFAULT_CSS を上書き） */
 Splitter {
     width: 1;
@@ -94,6 +132,51 @@ _ExplorerTree > .directory-tree--git-dir-dirty { color: #F9E2AF; }
 AnnotatedTextArea > .text-area--added-line    { background: $success 10%; }
 AnnotatedTextArea > .text-area--modified-line { background: $accent 10%; }
 AnnotatedTextArea > .text-area--deleted-line  { color: $error; }
+
+/* 🔵 auto-search-on-select task 008: SearchResultPanel layout */
+#search-result {
+    height: 1fr;
+    layout: vertical;
+    border: solid $primary;
+}
+
+#search-result #keyword-header {
+    height: 1;
+    padding: 0 1;
+    color: $accent;
+    text-style: bold;
+}
+
+#search-result #files-header,
+#search-result #matches-header {
+    height: 1;
+    padding: 0 1;
+    color: $accent;
+    text-style: bold;
+}
+
+#search-result #files {
+    height: auto;
+    max-height: 50%;
+}
+
+#search-result #matches {
+    height: 1fr;
+}
+
+#search-result #error-message {
+    height: 1;
+    padding: 0 1;
+    color: $error;
+    text-style: bold;
+}
+
+#search-result #install-macos,
+#search-result #install-linux,
+#search-result #install-windows {
+    height: 1;
+    padding: 0 1;
+}
 
 /* shortcut-help-overlay: HelpScreen modal (PRD §5.4) */
 HelpScreen {

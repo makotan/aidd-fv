@@ -18,11 +18,36 @@ from typing import Any, Literal
 
 from rich.segment import Segment
 from rich.style import Style
+from textual.message import Message
 from textual.reactive import reactive
 from textual.strip import Strip
 from textual.widgets import TextArea
+from textual.widgets.text_area import Selection
 
 ChangeKind = Literal["added", "modified", "deleted"]
+
+
+class TextSelected(Message):
+    """🔵 Intent: PRD F1 - View選択を SearchController へ伝搬。
+
+    非空の選択範囲が確定したときに post される。``keyword`` は raw
+    (strip 前) のまま渡し、正規化は受信側 (SearchController) の責務。
+    bubble=True (既定) で親まで伝播する。
+    """
+
+    def __init__(self, keyword: str) -> None:
+        self.keyword = keyword
+        super().__init__()
+
+
+class SelectionCleared(Message):
+    """🔵 Intent: PRD F1 - View選択解除を SearchController へ伝搬。
+
+    選択範囲が空 (start == end) になったときに post される。
+    bubble=True (既定) で親まで伝播する。
+    """
+
+    pass
 
 
 # 🔵 PRD §5.4: gutter 末尾 1 セルに描画するマーカー記号。
@@ -182,6 +207,34 @@ class AnnotatedTextArea(TextArea):
     ) -> None:
         """🔵 changed_lines が更新されたら再描画 (マーカー反映)。"""
         self.refresh()
+
+    def watch_selection(self, _old: Selection, new: Selection) -> None:
+        """🔵 Intent: PRD F1 - selection reactive の watch。
+
+        - 空 selection (start == end) → ``SelectionCleared`` を post。
+        - 非空 selection → ``self.document.get_text_range(start, end)`` で
+          選択範囲のテキストを raw のまま取り出し、``TextSelected`` を post。
+        keyword の正規化 (strip / 改行除去 等) は受信側 (007) の責務。
+        """
+        start = new.start
+        end = new.end
+        if start == end:
+            self.post_message(SelectionCleared())
+            return
+        # 選択範囲は (start, end) の前後関係が逆になることもあるため
+        # document.get_text_range には (start, end) のうち小さい方を先頭に
+        # 渡す。Selection の start は anchor、end は cursor なので
+        # 逆順 (上方向選択) のケースを考慮する。
+        if end < start:
+            range_start, range_end = end, start
+        else:
+            range_start, range_end = start, end
+        try:
+            keyword = self.document.get_text_range(range_start, range_end)
+        except Exception:
+            # 🔴 document 状態とのズレ等で失敗しても UI を壊さない。
+            return
+        self.post_message(TextSelected(keyword=keyword))
 
     def render_line(self, y: int) -> Strip:
         """🔵 変更行に gutter マーカーと行スタイルを重ねて描画する。

@@ -1,9 +1,9 @@
 """HelpScreen: shortcut help overlay (plan: shortcut-help-overlay).
 
-🔵 PRD: グローバル `?` で開く ModalScreen。Global / Current pane / Other の
-3 セクションで現在有効なキーバインドを動的列挙する。`esc` で閉じる。
-🔵 ai-local-llm task 006: AI タブを追加。Provider/Model/Base URL/API Key/
-直近通信エラー/config.yaml パスを Static/Label ベースで表示する。
+🔵 PRD: `?` で開く ModalScreen。Global / Current pane / Other の 3 セクションで
+有効なキーバインドを動的列挙し、`esc` で閉じる。
+🔵 ai-local-llm task 006: AI タブを追加 (Provider/Model/Base URL/API Key/
+直近通信エラー/config.yaml パス)。
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from aidd_fv.commands.widgets.help_screen_ai_form import (
     AIFormValues,
     validate_ai_form,
 )
+from aidd_fv.commands.widgets.help_screen_notes import SHORTCUT_NOTES
 from aidd_fv.commands.widgets.help_screen_save_reset import (
     apply_reset,
     apply_save,
@@ -192,29 +193,11 @@ class HelpScreen(ModalScreen[None]):
     def _render_shortcuts(self) -> None:
         """🔵 Intent: 既存 Shortcuts タブのセクション動的描画。"""
         body = self.query_one("#help-shortcuts-body", VerticalScroll)
-        # 🔵 PRD §5.4.4: GitInfoPanel のユーザ可視機能
-        body.mount(Static("## GitInfoPanel", classes="help-notes-heading"))
-        body.mount(
-            Label(
-                "  右上の更新ファイル一覧で Enter / クリックすると中央ペインで"
-                "開き、Tree が該当ノードまで自動展開される",
-                classes="help-note",
-            )
-        )
-        body.mount(
-            Label(
-                "  main worktree は 🌿 / linked worktree は 🌴 でヘッダに表示される",
-                classes="help-note",
-            )
-        )
-        body.mount(
-            Label(
-                "  ヘッダのプルダウン: 現在の git worktree を選択して TUI の"
-                "作業ルートを切替。未保存変更がある場合は破棄/キャンセル/"
-                "保存して切替を確認。",
-                classes="help-note",
-            )
-        )
+        # 🔵 PRD §5.4.4 / plan auto-search-on-select task 012: ユーザ可視機能ノート
+        for heading, lines in SHORTCUT_NOTES:
+            body.mount(Static(heading, classes="help-notes-heading"))
+            for line in lines:
+                body.mount(Label(line, classes="help-note"))
         for title, rows in self._collect_sections():
             body.mount(Static(f"## {title}", classes="help-section-heading"))
             if not rows:
@@ -415,10 +398,7 @@ class HelpScreen(ModalScreen[None]):
             self._on_form_changed()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """🔵 Intent: Test / Save / Reset ボタンを id で分岐。
-
-        本タスク (005) では skeleton のみ。実装はタスク 006 / 007。
-        """
+        """🔵 Intent: Test / Save / Reset ボタンを id で分岐 (task 006 / 007)。"""
         bid = event.button.id
         if bid == "ai-form-test":
             self._on_test_pressed()

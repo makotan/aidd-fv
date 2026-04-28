@@ -72,6 +72,9 @@ def apply_worktree_switch(app: TuiApp, new_path: Path) -> None:
     # 🔵 PRD: 切替後フォーカスを左 Tree に戻す。
     if tree is not None:
         tree.focus()
+    # 🔵 PRD US-4: 切替後に閲覧履歴をクリア。新 root に存在しないファイルへの
+    # 戻りジャンプを防ぐ。
+    app.reset_history()
 
 
 def rollback_select(app: TuiApp, old_path: Path) -> None:

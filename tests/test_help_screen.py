@@ -208,11 +208,13 @@ async def test_resolve_current_pane_returns_view(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     async with app.run_test() as pilot:
         await pilot.pause()
-        # #view 配下の focusable widget (DiffView / AnnotatedTextArea) を探す
+        # #view 配下の focusable widget (DiffView / AnnotatedTextArea) を探す。
+        # Plan: view-diff-header-bar 以降は disabled な history Button が
+        # walk_children の先頭付近に出るため、disabled なものはスキップする。
         view = app.query_one("#view")
         target = None
         for w in view.walk_children(with_self=True):
-            if getattr(w, "can_focus", False):
+            if getattr(w, "can_focus", False) and not getattr(w, "disabled", False):
                 target = w
                 break
         assert target is not None
@@ -270,7 +272,9 @@ async def _focus_view(app: TuiApp, pilot: Any) -> None:
     view = app.query_one("#view")
     target = None
     for w in view.walk_children(with_self=True):
-        if getattr(w, "can_focus", False):
+        # Plan: view-diff-header-bar 以降は disabled な history Button が
+        # walk_children の先頭付近に出るため、disabled なものはスキップする。
+        if getattr(w, "can_focus", False) and not getattr(w, "disabled", False):
             target = w
             break
     if target is not None:
@@ -405,6 +409,48 @@ async def test_help_screen_size_is_modal(tmp_path: Path) -> None:
         # 80% × 80% (env 差で flaky になるため > 50% でゆるく検証)
         assert tabbed.size.width > 60
         assert tabbed.size.height > 20
+
+
+async def test_help_screen_shows_auto_search_note(tmp_path: Path) -> None:
+    """🔵 task 012: View 選択での自動検索の説明文と環境変数による無効化方法が
+    ヘルプ画面に表示されること。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("question_mark")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, HelpScreen)
+        notes = list(screen.query("Label.help-note"))
+        joined = "\n".join(str(label.render()) for label in notes)
+        # 自動検索の説明文を含む
+        assert "自動検索" in joined or "自動でプロジェクト検索" in joined
+        # 無効化のための環境変数名が含まれる
+        assert "AIDD_FV_AUTO_SEARCH" in joined
+
+
+async def test_help_screen_shows_file_history_note(tmp_path: Path) -> None:
+    """🔵 view-diff-history-nav task 006: ファイル閲覧履歴ナビゲーションの
+    説明文 (Ctrl+[ / Ctrl+]) がヘルプ画面に表示されること。"""
+    app = _make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("question_mark")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, HelpScreen)
+        # 機能ノート見出しおよび本文を集計
+        headings = list(screen.query("Static.help-notes-heading"))
+        notes = list(screen.query("Label.help-note"))
+        joined = "\n".join(
+            [str(s.render()) for s in headings]
+            + [str(label.render()) for label in notes]
+        )
+        # 見出しに「ファイル閲覧履歴」が含まれる
+        assert "ファイル閲覧履歴" in joined
+        # 本文にキーバインド (Ctrl+[ / Ctrl+]) が含まれる
+        assert "Ctrl+[" in joined
+        assert "Ctrl+]" in joined
 
 
 async def test_help_screen_shows_worktree_switch_note(tmp_path: Path) -> None:
@@ -833,6 +879,19 @@ async def test_static_widgets_present_for_each_section(tmp_path: Path) -> None:
         # 行が一つも無い場合は (なし) Label が出る
         labels = list(screen.query(Label))
         assert labels  # 何らかの行が描画されている
+
+
+# ---------------------------------------------------------------------------
+# README ドキュメント検証 (task 012 auto-search-on-select)
+
+
+def test_readme_mentions_ripgrep() -> None:
+    """🔵 task 012: README.md に ripgrep が必須システム依存として記載される。"""
+    readme = Path(__file__).resolve().parent.parent / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    assert "ripgrep" in text
+    # macOS インストール手順
+    assert "brew install ripgrep" in text
 
 
 # ---------------------------------------------------------------------------

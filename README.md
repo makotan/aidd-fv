@@ -6,6 +6,26 @@ aidd-fv CLI.
 
 - Python >= 3.12
 - [uv](https://docs.astral.sh/uv/)
+- [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg` コマンド) — 必須システム依存。
+  TUI の View 自動検索機能で利用する。
+
+## Installation
+
+OS ごとの ripgrep インストール例:
+
+```bash
+# macOS (Homebrew)
+brew install ripgrep
+
+# Linux (Debian / Ubuntu)
+apt install ripgrep
+
+# Linux (Fedora / RHEL)
+dnf install ripgrep
+
+# Windows (winget)
+winget install BurntSushi.ripgrep.MSVC
+```
 
 ## Setup
 
@@ -61,7 +81,11 @@ uv run ruff format --check .   # Check formatting (CI)
 | e | 外部エディタ($EDITOR)起動 |
 | Ctrl+A | AI コマンドパレット |
 | Ctrl+B | 右ペイン開閉（AI チャット / Git 情報パネルの表示トグル） |
+| Ctrl+[ | ファイル閲覧履歴: 直前のファイルへ戻る |
+| Ctrl+] | ファイル閲覧履歴: 進む |
 | Ctrl+Q | 終了 |
+
+- ファイル閲覧履歴ナビゲーション (◀ ▶ / `Ctrl+[` / `Ctrl+]`): ブラウザ風に直前のファイルへ戻る・進む。view/diff モードと行カーソル位置が復元される。
 
 Header 右上の `▶` / `◀` ボタンをクリックしても同等のトグル操作ができる
 （表示中は `▶`、非表示中は `◀` を表示）。右ペインの開閉状態と幅は

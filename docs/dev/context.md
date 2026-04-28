@@ -100,6 +100,7 @@ project-root/
 | Splitter Widget | `src/aidd_fv/commands/widgets/splitter.py` | ペイン境界のドラッグリサイズ widget（tree↔view, view↔right） 🔵 |
 | AppHeader Widget | `src/aidd_fv/commands/widgets/app_header.py` | TUI ヘッダ。右ペイン開閉トグルボタン `#toggle-right` を持つ 🔵 |
 | Config Service | `src/aidd_fv/services/config.py` | `AppConfig` (frozen dataclass: `version`, `tree_width`, `right_width`, `right_visible`, `theme: str \| None`) + `load_config`/`save_config` (YAML, atomic via os.replace) + `compute_initial_widths`/`clamp_widths` 幅計算ヘルパ。`theme` はトップレベルキーで v1 後方互換（欠落=None=Textual 既定、不正値は警告 + None フォールバック、None 時は YAML から省略） 🔵 |
+| File History | `src/aidd_fv/commands/tui_file_history.py` | 履歴 back/forward スタック (UI 非依存純粋ロジック) 🔵 |
 | Tests | `tests/test_cli.py` | CLI スモークテスト 🟡 |
 | Project Config | `pyproject.toml` | 依存・スクリプト・ツール設定 🟡 |
 
@@ -130,6 +131,18 @@ project-root/
   `Button#toggle-right` を埋め込む。表示中は `▶`、非表示中は `◀`。
 - `#splitter-left` / `#splitter-right` はそれぞれ `tree↔view` と
   `view↔right` の境界をドラッグでリサイズする `Splitter` ウィジェット。
+- `FileViewPane` は 2 段構成。上段の `#file-view-titlebar` (`height: 1`) に
+  ファイル名表示用 `Static#file-view-path` (cwd 相対パス、利用可能幅を超えた
+  場合は左側を `...` で省略) と履歴ナビゲーションボタン
+  (◀ `#history-back` / ▶ `#history-forward`) を横並びで配置する
+  (Plan: view-diff-header-bar)。下段の `TabbedContent#tabs` は `width: 100%` で
+  `#view` ペインの全幅を占有し、View/Diff タブと本文 (TextArea / DiffView) を
+  内包する。これにより長い行が右端まで描画され、履歴ボタンとタブ見出しの
+  Y 軸非重複も自然に成立する (titlebar が tabs の 1 行上)。
+- 過去 Plan の経緯 (overlay/nav レイヤーや Horizontal 兄弟構成) は
+  `docs/dev/plans/view-diff-header-bar/plan.md` および同 plan の前段
+  (`view-diff-full-width` / `view-diff-tab-restore` / `view-diff-nav-position`)
+  を参照。
 
 ### 右ペイン制御フロー
 

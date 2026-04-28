@@ -11,30 +11,35 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from pathlib import Path
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.reactive import reactive
 from textual.timer import Timer
-from textual.widgets import Button, DirectoryTree
+from textual.widgets import Button, DirectoryTree, TabbedContent
 
+from aidd_fv.commands import tui_history_nav as _hn
+from aidd_fv.commands import tui_jump_navigation as _jn
+from aidd_fv.commands import tui_pane_state as _ps
+from aidd_fv.commands import tui_worktree_switch as _wts
 from aidd_fv.commands.tui_ai_context import (
     DIFF_PRESET_PROMPT,
     build_diff_context,
     build_file_context,
     file_preset_prompt,
 )
-from aidd_fv.commands.tui_default_services import (
-    _DefaultFileIO,
-    _DefaultGitInfo,
-)
+from aidd_fv.commands.tui_default_services import _DefaultFileIO, _DefaultGitInfo
+from aidd_fv.commands.tui_file_history import FileHistory
 from aidd_fv.commands.tui_layout import build_main_layout, notify_error
+from aidd_fv.commands.tui_search_state import SearchController
 from aidd_fv.commands.widgets.ai_chat_panel import AIChatPanel
-from aidd_fv.commands.widgets.ai_command_palette import (
-    AICommandPalette,
-    Preset,
+from aidd_fv.commands.widgets.annotated_text_area import (
+    SelectionCleared,
+    TextSelected,
 )
+from aidd_fv.commands.widgets.ai_command_palette import AICommandPalette, Preset
 from aidd_fv.commands.widgets.explorer_tree import (
     _GIT_DIR_DIRTY_CLASS as _GIT_DIR_DIRTY_CLASS,  # 🔵 互換 re-export
     _GIT_STATUS_CLASS as _GIT_STATUS_CLASS,  # 🔵 互換 re-export
@@ -47,6 +52,7 @@ from aidd_fv.commands.widgets.help_screen import (
     HelpScreen,
     _resolve_current_pane,
 )
+from aidd_fv.commands.widgets.search_result_panel import SearchResultPanel
 from aidd_fv.commands.widgets.splitter import Splitter
 from aidd_fv.services.ai_agent import AIAgent, FileContext, create_ai_agent
 from aidd_fv.services.config import (
@@ -59,6 +65,7 @@ from aidd_fv.services.config import (
 )
 from aidd_fv.services.file_io import EditorLaunchError, FileIOService
 from aidd_fv.services.git_info import GitInfoService
+from aidd_fv.services.search_service import SearchService
 
 
 class TuiApp(App[None]):
@@ -79,6 +86,9 @@ class TuiApp(App[None]):
         Binding("ctrl+b", "toggle_right_pane", "Right pane"),
         Binding("H", "toggle_hidden", "Toggle hidden"),
         Binding(HELP_KEY, "show_help", "Help"),
+        # 🔵 view-diff-history-nav TASK-003: 履歴ナビ (ブラウザ風 Ctrl+[/Ctrl+])。
+        Binding("ctrl+left_square_bracket", "history_back", "戻る", show=False),
+        Binding("ctrl+right_square_bracket", "history_forward", "進む", show=False),
     ]
 
     current_path: reactive[Path | None] = reactive(None)
@@ -121,6 +131,17 @@ class TuiApp(App[None]):
         # 🟡 タスク008: dirty 時 "save" 選択 → Saved Message 受信で
         # _apply_worktree_switch を連鎖させるための pending パス。
         self._pending_switch_path: Path | None = None
+        # 🔵 Intent: PRD F1/F8 — auto-search-on-select の検索基盤 (TASK-011)。
+        self._search_service = SearchService(root=self.root_path)
+        self._search_controller = SearchController(
+            app=self,
+            service=self._search_service,
+            root=self.root_path,
+            git_panel_factory=self._make_git_panel,
+        )
+        # 🔵 view-diff-history-nav TASK-003: 履歴 + watch/TabActivated 二重抑止。
+        self._file_history: FileHistory = FileHistory()
+        self._navigating: bool = False
 
     def compose(self) -> ComposeResult:
         yield from build_main_layout(
@@ -174,8 +195,6 @@ class TuiApp(App[None]):
         self._refresh_tree_git_status()
 
     def on_splitter_resized(self, event: Splitter.Resized) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.handle_splitter_resized(self, event)
 
     def _make_pending_config(
@@ -185,8 +204,6 @@ class TuiApp(App[None]):
         right_width: int | None,
         right_visible: bool,
     ) -> AppConfig:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         return _ps.make_pending_config(
             self,
             tree_width=tree_width,
@@ -195,23 +212,15 @@ class TuiApp(App[None]):
         )
 
     def watch_theme(self, old: str, new: str) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.handle_theme_changed(self, old, new)
 
     def _resolved_right_width(self) -> int:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         return _ps.resolved_right_width(self)
 
     def _restart_save_timer(self) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.restart_save_timer(self)
 
     def _flush_save(self) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.flush_save(self)
 
     def on_unmount(self) -> None:
@@ -242,6 +251,8 @@ class TuiApp(App[None]):
             return None
 
     def watch_current_path(self, old: Path | None, new: Path | None) -> None:
+        # 🔵 view-diff-history-nav TASK-003: 旧 path を履歴に push (詳細は委譲先)。
+        _hn.push_old_path_to_history(self, old)
         if new is None:
             return
         # 🔵 Bug fix: porcelain は untracked dir / submodule をディレクトリ
@@ -253,6 +264,19 @@ class TuiApp(App[None]):
             return
         if (pane := self._try_query(FileViewPane)) is not None:
             pane.load_file(new)
+        _hn.refresh_history_buttons(self)
+
+    def on_tabbed_content_tab_activated(
+        self, event: TabbedContent.TabActivated
+    ) -> None:
+        # 🔵 view-diff-history-nav TASK-003: 履歴 back 末尾の mode 上書き。
+        _hn.update_current_mode(self, event)
+
+    def action_history_back(self) -> None:
+        _hn.history_back(self)
+
+    def action_history_forward(self) -> None:
+        _hn.history_forward(self)
 
     def action_save(self) -> None:
         if (pane := self._try_query(FileViewPane)) is not None:
@@ -276,6 +300,10 @@ class TuiApp(App[None]):
             self._pending_switch_path = None
             self._apply_worktree_switch(target)
 
+    def on_search_result_panel_jump(self, event: SearchResultPanel.Jump) -> None:
+        # 🔵 Intent: PRD F7 - ジャンプ連携。詳細は委譲先参照。
+        _jn.handle_jump(self, event)
+
     def on_git_info_panel_file_chosen(self, event: GitInfoPanel.FileChosen) -> None:
         # 🔵 FR-07 / PRD §5.3.5: GitInfoPanel の OptionList で選択されたファイルを
         # (1) current_path に反映 → reactive 経由で FileViewPane が load_file,
@@ -290,24 +318,22 @@ class TuiApp(App[None]):
 
     def _apply_worktree_switch(self, new_path: Path) -> None:
         """🔵 PRD FR-05: 新 root で TUI 全体をリロード (実体は委譲先参照)。"""
-        # 🔵 タスク006/008: 行数肥大を抑えるためロジックは tui_worktree_switch に委譲。
-        from aidd_fv.commands import tui_worktree_switch as _wts
-
         _wts.apply_worktree_switch(self, new_path)
 
     def on_git_info_panel_worktree_changed(
         self, event: GitInfoPanel.WorktreeChanged
     ) -> None:
         """🔵 PRD FR-04: worktree 切替要求の受け口 (詳細は委譲先参照)。"""
-        from aidd_fv.commands import tui_worktree_switch as _wts
-
         _wts.handle_worktree_changed(self, event)
 
     def _rollback_select(self, old_path: Path) -> None:
         """🔵 PRD §8.1: Select.value を二重 Changed なしで old_path に戻す。"""
-        from aidd_fv.commands import tui_worktree_switch as _wts
-
         _wts.rollback_select(self, old_path)
+
+    def reset_history(self) -> None:
+        """🔵 PRD US-4: worktree 切替時に履歴を空にしボタンを disabled に戻す。"""
+        self._file_history.clear()
+        _hn.refresh_history_buttons(self)
 
     def action_external_editor(self) -> None:
         # 🔵 FR-105/106: `e` で $EDITOR を suspend 起動し、終了後 reload する。
@@ -416,18 +442,12 @@ class TuiApp(App[None]):
 
     def action_toggle_right_pane(self) -> None:
         """🔵 Ctrl+B / Header ボタンから呼ばれる右ペイントグル (詳細は委譲先参照)。"""
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.toggle_right_pane(self)
 
     def _safely_blur_right_pane(self) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.safely_blur_right_pane(self)
 
     def _update_header_button_label(self) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.update_header_button_label(self)
 
     def _try_query_id(self, selector: str, type_):  # type: ignore[no-untyped-def]
@@ -438,11 +458,42 @@ class TuiApp(App[None]):
             return None
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """🔵 Intent: AppHeader の #toggle-right ボタン押下を action へ橋渡し。"""
+        """🔵 Intent: AppHeader の #toggle-right と FileViewPane 履歴ボタン
+        (#history-back / #history-forward) を action へ橋渡し。"""
         if event.button.id == "toggle-right":
             self.action_toggle_right_pane()
+        elif event.button.id == "history-back":
+            self.action_history_back()
+        elif event.button.id == "history-forward":
+            self.action_history_forward()
 
     def _schedule_save_pane_state(self) -> None:
-        from aidd_fv.commands import tui_pane_state as _ps
-
         _ps.schedule_save_pane_state(self)
+
+    # 🔵 Intent: PRD F1/F8/F9 — auto-search-on-select 統合 (TASK-011).
+    def _make_git_panel(self) -> GitInfoPanel:
+        # 🔵 SearchController.exit_search_mode の #git 復元 factory。
+        return GitInfoPanel(git=self._git, cwd=self.root_path, id="git")
+
+    def on_text_selected(self, event: TextSelected) -> None:
+        # 🔵 PRD F1/F8 — 選択確定を SearchController に dispatch (flag off で no-op)。
+        # 🟡 textual.events.TextSelected (Screen 由来) と handler 名が衝突するため
+        # AnnotatedTextArea.TextSelected (= keyword 属性持ち) のみを処理する。
+        if not isinstance(event, TextSelected):
+            return
+        if not self._auto_search_enabled():
+            return
+        self._search_controller.on_text_selected(event.keyword)
+
+    def on_selection_cleared(self, event: SelectionCleared) -> None:
+        # 🔵 PRD F1 — 選択解除を dispatch (flag off で no-op)。
+        if not isinstance(event, SelectionCleared):
+            return
+        if not self._auto_search_enabled():
+            return
+        self._search_controller.on_selection_cleared()
+
+    @staticmethod
+    def _auto_search_enabled() -> bool:
+        # 🟡 PRD Open Q: フェーズ2安定化後に削除予定。"0" のみ無効、既定有効。
+        return os.environ.get("AIDD_FV_AUTO_SEARCH", "1") != "0"

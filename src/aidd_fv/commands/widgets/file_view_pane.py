@@ -11,11 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from textual.app import ComposeResult
-from textual.containers import VerticalScroll
+from textual.containers import Container, Horizontal, VerticalScroll
+from textual.events import Resize
 from textual.message import Message
 from textual.reactive import reactive
 from textual.widget import Widget
-from textual.widgets import TabbedContent, TabPane, TextArea
+from textual.widgets import Button, Static, TabbedContent, TabPane, TextArea
 
 from aidd_fv.commands.widgets.annotated_text_area import AnnotatedTextArea
 from aidd_fv.commands.widgets.diff_view import DiffView
@@ -30,6 +31,47 @@ from aidd_fv.services.git_info import (
     GitInfoService,
     get_changed_lines,
 )
+
+
+# ---------------------------------------------------------------------------
+# Module-level pure helpers (Plan: view-diff-header-bar)
+
+
+def _format_relative_path(current: Path | None, cwd: Path) -> str:
+    """🔵 cwd 相対パスを返すヘルパ。
+
+    - current is None → ""
+    - current が cwd 配下 → str(current.relative_to(cwd))
+    - cwd 外 (ValueError) → str(current) (絶対パスフォールバック)
+    """
+    if current is None:
+        return ""
+    try:
+        return str(current.relative_to(cwd))
+    except ValueError:
+        return str(current)
+
+
+def truncate_path_left(text: str, max_width: int, ellipsis: str = "...") -> str:
+    """🔵 左側を ellipsis で省略して max_width に収める pure function。
+
+    実装ルール (Plan: view-diff-header-bar / Task 004):
+    - max_width <= 0 → ""
+    - len(text) <= max_width → text (そのまま)
+    - max_width <= len(ellipsis) → text[-max_width:] (ellipsis を入れず末尾切詰)
+    - else → ellipsis + text[-(max_width - len(ellipsis)):]
+
+    str.len ベースで実装。CJK 全角は厳密に評価しないが、他 widget と同じ
+    cell-wide 仮定 (1 文字 = 1 セル) で十分。
+    """
+    if max_width <= 0:
+        return ""
+    if len(text) <= max_width:
+        return text
+    elen = len(ellipsis)
+    if max_width <= elen:
+        return text[-max_width:]
+    return ellipsis + text[-(max_width - elen) :]
 
 
 class FileViewPane(Widget):
@@ -78,16 +120,30 @@ class FileViewPane(Widget):
         self._suppress_changed: int = 0
 
     def compose(self) -> ComposeResult:
+        # 🔵 Intent: view-diff-header-bar — 2 段兄弟構成。
+        # 上段 (#file-view-titlebar, height:1) にファイル名 Static と履歴
+        # ボタン群を配置し、下段 (#tabs) で TabbedContent を全幅占有する。
+        # 旧 view-diff-tab-restore の Horizontal 兄弟 (overlay/dock 撤去版)
+        # を更にシンプル化。`#tabs` の id は既存テスト互換のため維持する。
+        with Horizontal(id="file-view-titlebar"):
+            yield Static("", id="file-view-path")
+            # 🔵 Intent: PRD §3.1 F-8 — 履歴ナビゲーション用のボタン群。
+            # `Button.Pressed` ハンドラ配線は TuiApp 側 (TASK-003) で行う。
+            with Container(id="history-buttons"):
+                yield Button("◀", id="history-back", disabled=True)
+                yield Button("▶", id="history-forward", disabled=True)
         with TabbedContent(initial="view-tab", id="tabs"):
             with TabPane("View", id="view-tab"):
                 yield AnnotatedTextArea(
                     "", id="text-area", read_only=False, show_line_numbers=True
                 )
             with TabPane("Diff", id="diff-tab"):
-                # 🟡 Intent: TASK-010 — 旧 Static(id="diff-static") を DiffView
-                # に置き換え、scope/mode 切替・キャッシュを DiffView 側で管理する。
-                # 🟡 Intent: DiffView は Static 派生で自身ではスクロールしないため、
-                # VerticalScroll でラップしてはみ出した行をスクロール可能にする。
+                # 🟡 Intent: TASK-010 — 旧 Static(id="diff-static") を
+                # DiffView に置き換え、scope/mode 切替・キャッシュを
+                # DiffView 側で管理する。
+                # 🟡 Intent: DiffView は Static 派生で自身ではスクロール
+                # しないため、VerticalScroll でラップしてはみ出した行を
+                # スクロール可能にする。
                 with VerticalScroll(id="diff-scroll"):
                     yield DiffView(
                         git=self._git,
@@ -95,10 +151,52 @@ class FileViewPane(Widget):
                         id="diff-view",
                     )
 
+    # 🔵 Intent: Plan: view-diff-header-bar — current_path / cwd から相対パス
+    # を計算し Static#file-view-path を update する。未マウント時 (compose 前)
+    # は黙って return (defensive)。Task 004: 利用可能幅に応じて左側を ellipsis
+    # で省略する (truncate_path_left)。
+    def _update_titlebar_path(self) -> None:
+        try:
+            label = self.query_one("#file-view-path", Static)
+        except Exception:
+            return
+        text = _format_relative_path(self._current_path, self._cwd)
+        # 🟡 padding 0 1 (左右 1 セル) を控除した利用可能幅。region.width == 0
+        # の場合は未マウント想定で省略をスキップ (on_resize で再計算される)。
+        region_width = label.region.width
+        if region_width <= 0:
+            label.update(text)
+            return
+        available = region_width - 2
+        label.update(truncate_path_left(text, available))
+
+    # 🔵 Intent: Plan: view-diff-header-bar / Task 004 — titlebar の利用可能幅
+    # 変化時 (ターミナルリサイズ・ペイン分割サイズ変化など) に再計算する。
+    # Static.update は同一テキストなら no-op に近いので頻繁に呼ばれても OK。
+    def on_resize(self, event: Resize) -> None:
+        self._update_titlebar_path()
+
+    # 🔵 Intent: PRD §3.1 F-8 — 履歴端でボタンを disabled に切り替える
+    # 公開 API。ボタン未マウント時 (compose 直前等) は無視 (defensive)。
+    def set_history_buttons_enabled(self, *, back: bool, forward: bool) -> None:
+        try:
+            back_btn = self.query_one("#history-back", Button)
+            back_btn.disabled = not back
+        except Exception:
+            # 未マウント時は黙って吸収する。
+            pass
+        try:
+            forward_btn = self.query_one("#history-forward", Button)
+            forward_btn.disabled = not forward
+        except Exception:
+            pass
+
     # 🔵 Intent: PRD FR-07 — 外部から cwd を差し替える公開 API。
     # 配下の DiffView も追従させる。`refresh_diff` は呼び側責務。
     def set_cwd(self, new_path: Path) -> None:
         self._cwd = new_path
+        # 🔵 view-diff-header-bar: cwd 切替で titlebar 相対表示を再計算する。
+        self._update_titlebar_path()
         try:
             diff_view = self.query_one("#diff-view", DiffView)
         except Exception:
@@ -120,6 +218,8 @@ class FileViewPane(Widget):
         self._loaded = None
         self._current_path = None
         self.dirty = False
+        # 🔵 view-diff-header-bar: titlebar を空文字に戻す。
+        self._update_titlebar_path()
         # DiffView もクリアする (path 依存表示を空に戻す)。
         try:
             diff_view = self.query_one("#diff-view", DiffView)
@@ -139,6 +239,7 @@ class FileViewPane(Widget):
             self._loaded = None
             self._current_path = path
             self.dirty = False
+            self._update_titlebar_path()
             self._recompute_changed_lines()
             self._refresh_diff_if_active()
             return
@@ -148,6 +249,7 @@ class FileViewPane(Widget):
             self._loaded = None
             self._current_path = path
             self.dirty = False
+            self._update_titlebar_path()
             self._recompute_changed_lines()
             self._refresh_diff_if_active()
             return
@@ -166,6 +268,7 @@ class FileViewPane(Widget):
         else:
             text_area.language = None
         self.dirty = False
+        self._update_titlebar_path()
         self._recompute_changed_lines()
         self._refresh_diff_if_active()
 
